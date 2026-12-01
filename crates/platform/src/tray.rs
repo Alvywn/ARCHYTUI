@@ -1,0 +1,262 @@
+use crate::wins::{enumerate, focus, names};
+use crate::launch;
+use std::collections::{HashMap, HashSet};
+use windows::core::{w, BOOL, HSTRING, PWSTR};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows::Win32::System::Registry::{
+    RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ,
+};
+use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+};
+
+#[derive(Clone, Debug)]
+pub struct TrayApp {
+    pub name: String,
+    pub exe: String,
+    pub tooltip: String,
+    pub pids: Vec<u32>,
+    pub hwnd: Option<isize>,
+}
+
+const NOISE_EXES: &[&str] = &[
+    "svchost.exe",
+    "conhost.exe",
+    "runtimebroker.exe",
+    "dllhost.exe",
+    "sihost.exe",
+    "taskhostw.exe",
+    "explorer.exe",
+    "dwm.exe",
+    "csrss.exe",
+    "lsass.exe",
+    "services.exe",
+    "smss.exe",
+    "wininit.exe",
+    "winlogon.exe",
+    "fontdrvhost.exe",
+    "audiodg.exe",
+    "wmiprvse.exe",
+    "searchindexer.exe",
+    "searchprotocolhost.exe",
+    "searchfilterhost.exe",
+    "searchhost.exe",
+    "startmenuexperiencehost.exe",
+    "textinputhost.exe",
+    "shellexperiencehost.exe",
+    "applicationframehost.exe",
+    "backgroundtaskhost.exe",
+    "systemsettingsbroker.exe",
+    "smartscreen.exe",
+    "ctfmon.exe",
+    "msedgewebview2.exe",
+    "widgets.exe",
+    "widgetservice.exe",
+    "gamebar.exe",
+    "gamebarftserver.exe",
+    "archytguard.exe",
+    "archyt-guard.exe",
+    "archyt.exe",
+];
+
+pub fn expand_known_guid(raw: &str) -> String {
+    let table = [
+        ("{6D809377-6AF0-444B-8957-A3773F02200E}", "ProgramFiles", r"C:\Program Files"),
+        ("{7C5A40EF-A0FB-4BFC-874A-C0F2E0B9FA8E}", "ProgramFiles(x86)", r"C:\Program Files (x86)"),
+        ("{1AC14E77-02E7-4E5D-B744-2EB1AE5198B7}", "SystemRoot", r"C:\Windows\System32"),
+        ("{D65231B0-B2F1-4857-A4CE-A8E7C6EA7D27}", "SystemRoot", r"C:\Windows\SysWOW64"),
+        ("{F38BF404-1D43-42F2-9305-67DE0B28FC23}", "SystemRoot", r"C:\Windows"),
+    ];
+    for (guid, env_key, fallback) in table {
+        if raw.len() >= guid.len() && raw[..guid.len()].eq_ignore_ascii_case(guid) {
+            let rest = &raw[guid.len()..];
+            let base = if fallback.ends_with("System32") {
+                std::env::var(env_key).map(|r| format!(r"{r}\System32")).unwrap_or_else(|_| fallback.to_string())
+            } else if fallback.ends_with("SysWOW64") {
+                std::env::var(env_key).map(|r| format!(r"{r}\SysWOW64")).unwrap_or_else(|_| fallback.to_string())
+            } else {
+                std::env::var(env_key).unwrap_or_else(|_| fallback.to_string())
+            };
+            return format!("{base}{rest}");
+        }
+    }
+    raw.to_string()
+}
+
+fn read_reg_sz(key: HKEY, name: windows::core::PCWSTR) -> Option<String> {
+    let mut buf = [0u16; 520];
+    let mut bytes = (buf.len() * 2) as u32;
+    unsafe {
+        RegGetValueW(key, None, name, RRF_RT_REG_SZ, None, Some(buf.as_mut_ptr() as *mut _), Some(&mut bytes)).ok().ok()?;
+    }
+    let len = (bytes as usize / 2).saturating_sub(1);
+    let end = buf[..len.min(buf.len())].iter().position(|c| *c == 0).unwrap_or(len.min(buf.len()));
+    let s = String::from_utf16_lossy(&buf[..end]).trim().to_string();
+    (!s.is_empty()).then_some(s)
+}
+
+fn notify_icon_registry() -> HashMap<String, String> {
+    let mut out = HashMap::new();
+    unsafe {
+        let mut root = HKEY::default();
+        if RegOpenKeyExW(HKEY_CURRENT_USER, w!("Control Panel\\NotifyIconSettings"), Some(0), KEY_READ, &mut root).is_err() {
+            return out;
+        }
+        let mut idx = 0u32;
+        loop {
+            let mut sub_name = [0u16; 128];
+            let mut sub_len = sub_name.len() as u32;
+            if RegEnumKeyExW(root, idx, Some(PWSTR(sub_name.as_mut_ptr())), &mut sub_len, None, None, None, None).is_err() {
+                break;
+            }
+            idx += 1;
+            let sub = String::from_utf16_lossy(&sub_name[..sub_len as usize]);
+            let mut child = HKEY::default();
+            if RegOpenKeyExW(root, &HSTRING::from(sub.as_str()), Some(0), KEY_READ, &mut child).is_ok() {
+                if let Some(raw_exe) = read_reg_sz(child, w!("ExecutablePath")) {
+                    let expanded = expand_known_guid(&raw_exe);
+                    let tip = read_reg_sz(child, w!("InitialTooltip")).unwrap_or_default();
+                    let entry = out.entry(expanded.to_lowercase()).or_insert_with(String::new);
+                    if entry.is_empty() && !tip.is_empty() {
+                        *entry = tip.lines().next().unwrap_or("").trim().to_string();
+                    }
+                }
+                let _ = RegCloseKey(child);
+            }
+        }
+        let _ = RegCloseKey(root);
+    }
+    out
+}
+
+fn pid_windows() -> HashMap<u32, isize> {
+    struct Ctx {
+        map: HashMap<u32, isize>,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &mut *(lp.0 as *mut Ctx);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if pid != 0 {
+            ctx.map.entry(pid).or_insert(hwnd.0 as isize);
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { map: HashMap::new() };
+    unsafe {
+        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
+    }
+    ctx.map
+}
+
+pub fn running() -> Vec<TrayApp> {
+    let own_pid = std::process::id();
+    let reg = notify_icon_registry();
+    let visible_wins = enumerate::list(own_pid);
+    let mut visible_exes: HashSet<String> = HashSet::new();
+    let mut visible_hwnd_by_exe: HashMap<String, isize> = HashMap::new();
+    for w in &visible_wins {
+        let k = w.path.to_lowercase();
+        visible_exes.insert(k.clone());
+        visible_hwnd_by_exe.entry(k).or_insert(w.hwnd);
+    }
+    let hwnds = pid_windows();
+    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()).to_lowercase();
+
+    let mut by_exe: HashMap<String, TrayApp> = HashMap::new();
+    for pid in (8..65536u32).step_by(4) {
+        if pid == own_pid {
+            continue;
+        }
+        let Some(exe) = enumerate::exe_path_of_pid(pid) else { continue };
+        let lower = exe.to_lowercase();
+        let file = lower.rsplit('\\').next().unwrap_or("");
+        if NOISE_EXES.contains(&file) {
+            continue;
+        }
+        let in_reg = reg.get(&lower);
+        let in_windows_dir = lower.starts_with(&sys_root);
+        let has_any_win = hwnds.contains_key(&pid);
+        let is_bg_user_app = !in_windows_dir && has_any_win && !visible_exes.contains(&lower);
+
+        if in_reg.is_none() && !is_bg_user_app {
+            continue;
+        }
+        let entry = by_exe.entry(lower.clone()).or_insert_with(|| {
+            let tip = in_reg.cloned().unwrap_or_default();
+            let friendly = names::friendly(&exe);
+            let stem = nacre_core::dock::items::name_from_path(&exe);
+            let name = if !friendly.is_empty() {
+                friendly
+            } else if !tip.is_empty() {
+                tip.clone()
+            } else {
+                stem
+            };
+            let hwnd = visible_hwnd_by_exe.get(&lower).copied().or_else(|| hwnds.get(&pid).copied());
+            TrayApp { name, exe: exe.clone(), tooltip: tip, pids: Vec::new(), hwnd }
+        });
+        if !entry.pids.contains(&pid) {
+            entry.pids.push(pid);
+        }
+        if entry.hwnd.is_none() {
+            entry.hwnd = hwnds.get(&pid).copied();
+        }
+    }
+
+    let mut list: Vec<TrayApp> = by_exe.into_values().collect();
+    list.sort_by(|a, b| a.name.to_lowercase().cmp(&b.name.to_lowercase()));
+    list
+}
+
+pub fn open_or_focus(app: &TrayApp) {
+    let wins = enumerate::list(std::process::id());
+    let lower = app.exe.to_lowercase();
+    if let Some(w) = wins.iter().find(|w| w.path.to_lowercase() == lower) {
+        let _ = focus::activate(w.hwnd, 0);
+        return;
+    }
+    launch::open(&app.exe);
+}
+
+pub fn quit(app: &TrayApp) {
+    let pids: HashSet<u32> = app.pids.iter().copied().collect();
+    struct Ctx {
+        pids: HashSet<u32>,
+    }
+    unsafe extern "system" fn close_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+        let ctx = &*(lp.0 as *mut Ctx);
+        let mut pid = 0u32;
+        GetWindowThreadProcessId(hwnd, Some(&mut pid));
+        if ctx.pids.contains(&pid) {
+            let _ = PostMessageW(Some(hwnd), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
+        }
+        BOOL(1)
+    }
+    let mut ctx = Ctx { pids };
+    let mut elevated_pids = Vec::new();
+    unsafe {
+        let _ = EnumWindows(Some(close_cb), LPARAM(&mut ctx as *mut Ctx as isize));
+        for &pid in &app.pids {
+            if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
+                let _ = TerminateProcess(h, 0);
+                let _ = CloseHandle(h);
+            } else if enumerate::is_pid_elevated(pid) {
+                elevated_pids.push(pid);
+            }
+        }
+    }
+    if !elevated_pids.is_empty() {
+        let exe = app.exe.clone();
+        let _ = std::thread::Builder::new().name("archyt-tray-quit".into()).spawn(move || {
+            if launch::try_stop_skip_uac_task(&exe) {
+                std::thread::sleep(std::time::Duration::from_millis(160));
+            }
+            let alive: Vec<u32> = elevated_pids.into_iter().filter(|&p| enumerate::exe_path_of_pid(p).is_some()).collect();
+            if !alive.is_empty() {
+                focus::close_elevated_pids(alive, true);
+            }
+        });
+    }
+}
