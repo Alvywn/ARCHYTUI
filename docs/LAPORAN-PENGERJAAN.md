@@ -166,3 +166,16 @@ File diubah: `crates/core/src/monitor.rs`, `crates/core/src/settings.rs`, `crate
 **Verifikasi otomatis:** `cargo check --workspace` lulus; `cargo test --workspace` lulus (app 10, core 213, platform 19; 1 tes platform diabaikan); `cargo build --release` lulus; `cargo clippy --workspace --all-targets -- -A clippy::approx_constant` selesai. Warning yang tercetak berasal dari file/kode lama; kode baru tidak menambah warning yang teramati. Unit test meliputi zona URL aman/berbahaya, path Windows dengan spasi dan path terlarang, serta geometri snap pada monitor dengan koordinat negatif.
 
 **Perlu uji manual:** pilih setiap aksi snap dari Settings → Jendela → Screen Corners dan dari Quick Search → Aksi; uji aplikasi foreground pada monitor utama dan monitor kedua (termasuk monitor di kiri dengan koordinat negatif); pastikan URL `https://example.com` terbuka dan `javascript:`/`file:` tidak. Eksekusi skrip/program dan layout tersimpan belum dapat diuji karena belum diimplementasikan. Perilaku snap Windows nyata belum diverifikasi manual.
+
+## Build setup ARCHYT 0.4.1
+
+**Status: Selesai.** Installer dan paket portable dibangun dengan `installer\build-installer.ps1`. Script menjalankan `cargo build --release` dengan remap path source, lalu memeriksa `archyt.exe` dan `archyt-guard.exe` agar tidak memuat nama pengguna atau path lokal. Pemeriksaan privasi lulus.
+
+Inno Setup 6.7.3 menyelesaikan compile dengan hasil `Successful compile`. Arsip ZIP juga berhasil dibuka untuk pemeriksaan isi.
+
+Artefak yang dihasilkan di `dist/`:
+
+- `ARCHYT-Setup-0.4.1.exe` — 3.881.582 byte.
+- `ARCHYT-0.4.1-win-x64.zip` — 2.329.095 byte; berisi `archyt.exe`, `archyt-guard.exe`, `LICENSE.md`, dan font Inter beserta lisensinya.
+
+Versi tetap 0.4.1. Source tidak diubah oleh proses build; laporan ini mencatat hasilnya. Installer berhasil dikompilasi, tetapi belum dijalankan untuk menguji alur instalasi Windows.
