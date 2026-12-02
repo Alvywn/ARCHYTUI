@@ -68,6 +68,10 @@ pub fn hide() {
         return;
     }
     with(|s| {
+        // SAFETY: `s.popup.hwnd` is our live tray menu popup window.
+        unsafe {
+            let _ = KillTimer(Some(s.popup.hwnd), T_REFRESH_AFTER_QUIT);
+        }
         input::end_dismiss(s.popup.hwnd.0 as isize);
         s.popup.hide();
     });
@@ -457,6 +461,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TIMER if wp.0 == T_REFRESH_AFTER_QUIT => {
             let _ = KillTimer(Some(hwnd), T_REFRESH_AFTER_QUIT);
             with(|s| {
+                if !s.popup.is_visible() {
+                    return;
+                }
                 s.apps = tray::running();
                 s.place_and_draw(false);
             });
