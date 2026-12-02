@@ -297,3 +297,29 @@ Ekspor mengecualikan riwayat dan pin clipboard, `lyrics_online`, semua `update_*
 **Risiko/uji manual:** dialog Windows, konfirmasi overwrite ekspor, backup file lama, gagal tulis, dan restart setelah impor belum diuji melalui klik UI. Uji pada dua instance konfigurasi perlu memastikan export-import mempertahankan setting yang dapat dibagikan, tidak pernah mengaktifkan update/lirik online, serta menolak file rusak tanpa mengubah file aktif.
 
 **Commit implementasi:** `8447297` (`feat(settings): export and import settings bundles`). Tidak ada fitur Bagian B yang dibatalkan. Keputusan konservatif: path Rail hanya diimpor sesudah persetujuan khusus; informasi monitor dan pilihan privasi tetap berasal dari perangkat lokal.
+
+## Bagian C - Tema dan paket ikon
+
+**Status: Selesai implementasi dan verifikasi otomatis; uji alur UI pada Windows desktop masih perlu dilakukan.** Inventaris dibuat dan di-commit sebelum perubahan kode di [`THEME-INVENTORY.md`](THEME-INVENTORY.md), commit `b927c1e` (`docs(theme): inventory shareable appearance settings`). Inventaris menemukan preferensi font tidak tersedia di Settings, sehingga tidak ada font yang diekspor. Skala UI, monitor, toggle fitur, jaringan, layout, dan aset eksternal tetap lokal.
+
+### C.1 - Ekspor/impor tema
+
+Tema memakai format bundle `type=theme` dengan satu bagian `appearance` dan allowlist nilai tampilan yang sudah dipetakan dari Settings: mode, aksen bawaan, material Deck/Visor/Rail, blur, transparansi, radius, refraksi, pelat ikon, gaya/tint/varian ikon, dan gaya widget. Aksen sistem `255` tidak diekspor. Impor menolak kunci tak dikenal, nilai nonkanonis, duplikasi, dan nilai di luar rentang; ia menggabungkan hanya kunci tampilan ke setelan perangkat. Pratinjau menampilkan jumlah dan ringkasan nilai sebelum persetujuan. Reset mengembalikan kunci tema ke bawaan tanpa mengganti pengaturan fitur, privasi, aksesibilitas, atau perangkat.
+
+Tema yang disetujui disimpan lokal di `%APPDATA%\\ARCHYT\\themes`. Penulisan aktif menggunakan overlay yang menjaga baris konfigurasi lokal/masa depan, serta helper transaksi dan backup dari Bagian B. Tidak ada impor kode, skrip, URL, atau path aset.
+
+### C.2 - Ekspor/impor paket ikon
+
+Bundle `type=iconpack` menyimpan byte PNG dalam chunk hex dan hanya menerima slug yang dipetakan ke alias ikon internal ARCHYT. Setiap PNG dibatasi 256 KiB dan 512×512 piksel; input bundle tetap dibatasi 8 MiB. Import memeriksa signature, dimensi frame, dan dekode melalui WIC sebelum menampilkan pratinjau nama/dimensi dan meminta persetujuan. UI belum menampilkan thumbnail. Ekspor hanya membaca file reguler yang dikenal, menolak symlink, dan menjalankan validasi WIC. Tidak ada path file bebas di bundle.
+
+Impor menulis ikon ke folder staging, menyimpan folder lama sebagai backup, lalu mengganti direktori dengan rename. Cache loader dan tampilan Dock dimuat ulang setelah sukses. Pengaturan aktif/nonaktif paket tidak berubah. Backup lama dipertahankan lokal; bila penggantian staging gagal, kode mencoba memulihkan direktori lama. Bundle teks dan batas per-bagian parser berarti kapasitas byte gambar efektif lebih rendah daripada batas 8 MiB keseluruhan.
+
+### File dan verifikasi
+
+**File implementasi:** `crates/core/src/bundle.rs`, `crates/platform/src/wic.rs`, `crates/platform/src/iconpack.rs`, `crates/app/src/appearance_bundle.rs`, `crates/app/src/dock/mod.rs`, `crates/app/src/settings_bundle.rs`, `crates/app/src/settings_win.rs`, `crates/app/src/main.rs`, `crates/core/src/i18n.rs`, `README.md`, `docs/PANDUAN.md`, serta inventaris tema.
+
+**Tes otomatis:** `cargo check --workspace` dan `cargo build --release` berhasil; `cargo test --workspace --quiet` lulus dengan 282 tes lulus dan 2 diabaikan; `cargo clippy --workspace --all-targets` selesai dengan kode keluar 0. Tes core Bagian C meliputi round-trip tema/ikon, perlindungan setelan privat/lokal, reset tema, allowlist nama ikon, chunk PNG, dimensi, ukuran, duplikasi, dan kunci yang ditolak. Pemeriksaan `git diff --check` bersih. Ini belum menggantikan uji klik UI Windows.
+
+**Risiko/uji manual:** verifikasi pada Windows desktop diperlukan untuk dialog file, pratinjau/konfirmasi, penerapan tema dan reset, backup/rollback folder ikon, serta refresh ikon pada Dock yang sedang berjalan. Pratinjau paket ikon saat ini hanya menampilkan metadata; gambar didekode oleh WIC tetapi tidak ditampilkan sebagai thumbnail. Tidak ada koneksi jaringan atau dependensi baru.
+
+**Commit implementasi Bagian C:** `4cf86e5a5a7e313207d035534b692b37b83697db` (`feat(theme): add shareable themes and icon packs`). Tidak ada item Bagian C yang dibatalkan.

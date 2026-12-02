@@ -24,13 +24,13 @@ Inventaris ini dicatat sebelum perubahan kode untuk Bagian C. Nilai dan daftar d
 
 ## Inventaris paket ikon
 
-Paket saat ini dibaca dari `%APPDATA%\\ARCHYT\\iconpack`. Loader hanya memakai nama yang dikenali melalui alias internal (mis. Finder, Calculator, TextEdit, Activity Monitor, Terminal, System Settings, Screenshot, Maps, Music, Calendar, dan Apps); ikon aplikasi pihak ketiga tidak diganti. Format Bagian C akan membatasi nama ke daftar internal yang sama, menyimpan byte PNG di dalam bundle, membatasi setiap ikon 256 KiB, total input ke batas bundle 8 MiB, dimensi sumber 1–512 pada tiap sisi, serta menolak symlink, nama berkas, dan format selain PNG.
+Paket saat ini dibaca dari `%APPDATA%\\ARCHYT\\iconpack`. Loader hanya memakai nama yang dikenali melalui seluruh alias internal (Finder, Calculator, TextEdit, Activity Monitor, Terminal, System Settings, Screenshot, Maps, Music, Calendar, Mail, Photos, Weather, News, dan lainnya); ikon aplikasi pihak ketiga tidak diganti. Format Bagian C membatasi nama ke daftar internal yang sama, menyimpan byte PNG di dalam bundle, membatasi setiap ikon 256 KiB, total input ke batas bundle 8 MiB, dimensi sumber 1–512 pada tiap sisi, serta menolak symlink, nama berkas, dan format selain PNG.
 
-Pemeriksaan WIC yang ada dapat mendekode gambar tetapi belum memeriksa dimensi sumber. Implementasi paket impor perlu menambahkan validasi PNG signature dan pembacaan ukuran frame WIC sebelum menyimpan berkas. Tidak ada dependensi gambar baru.
+Pemeriksaan WIC memeriksa signature PNG, membaca dimensi frame sumber, membatasi tiap sisi hingga 512 piksel, dan mendekode gambar sebelum menyimpan berkas. Tidak ada dependensi gambar baru.
 
 ## Batasan dan keputusan
 
 - Tema tanpa font dan aset arbitrer mencegah bundle memasukkan file yang dapat dieksekusi atau mengubah jalur aset aplikasi.
 - Bundle teks Bagian B memerlukan representasi teks untuk byte PNG. Paket ikon akan memakai potongan hex bernama yang dibatasi panjang parser; kapasitas byte gambar efektif lebih rendah dari batas file `.archyt` 8 MiB.
-- Pratinjau tema hanya memperlihatkan nilai yang akan berubah sebelum konfirmasi; preview ikon didekode dan ditampilkan sebelum file dipasang.
+- Pratinjau tema memperlihatkan jumlah perubahan dan nilai mode/aksen/material/blur/transparansi sebelum konfirmasi. Pratinjau paket ikon menampilkan nama serta dimensi; semua file tetap didekode oleh WIC sebelum konfirmasi dan pemasangan. UI belum menampilkan thumbnail ikon.
 - Tema dan paket ikon lokal; tidak ada unduh atau koneksi jaringan.
