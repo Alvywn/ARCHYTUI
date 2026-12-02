@@ -10,12 +10,16 @@ use nacre_ui::gfx::Gfx;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::core::{w, HSTRING, PCWSTR};
-use windows::UI::Color;
-use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, Compositor, ContainerVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, SetFocus, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::UI::Color;
+use windows::UI::Composition::{
+    CompositionDrawingSurface, CompositionStretch, Compositor, ContainerVisual,
+};
 const WM_MOUSELEAVE: u32 = 0x02A3;
 use windows_core::Interface;
 use windows_numerics::{Vector2, Vector3};
@@ -43,13 +47,32 @@ fn round_sdf(px: f32, py: f32, r: (f32, f32, f32, f32), rad: f32) -> f32 {
     (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad
 }
 
-fn frame_pixels(w: i32, h: i32, radius: f32, hole: (f32, f32, f32, f32), hole_radius: f32, dark: bool) -> Vec<u8> {
-    let base: [f32; 3] = if dark { [16.0, 16.0, 18.0] } else { [255.0, 255.0, 255.0] };
-    let (edge, edge_a): ([f32; 3], f32) = if dark { ([255.0, 255.0, 255.0], 0.16) } else { ([0.0, 0.0, 0.0], 0.12) };
+fn frame_pixels(
+    w: i32,
+    h: i32,
+    radius: f32,
+    hole: (f32, f32, f32, f32),
+    hole_radius: f32,
+    dark: bool,
+) -> Vec<u8> {
+    let base: [f32; 3] = if dark {
+        [16.0, 16.0, 18.0]
+    } else {
+        [255.0, 255.0, 255.0]
+    };
+    let (edge, edge_a): ([f32; 3], f32) = if dark {
+        ([255.0, 255.0, 255.0], 0.16)
+    } else {
+        ([0.0, 0.0, 0.0], 0.12)
+    };
     let outer = (0.0, 0.0, w as f32, h as f32);
     let blur = hole_radius * 1.1;
     let shade_dy = hole_radius * 0.12;
-    let (tone, peak, inner): ([f32; 3], f32, f32) = if dark { ([255.0, 255.0, 255.0], 0.0, 0.07) } else { ([0.0, 0.0, 0.0], 0.10, 0.05) };
+    let (tone, peak, inner): ([f32; 3], f32, f32) = if dark {
+        ([255.0, 255.0, 255.0], 0.0, 0.07)
+    } else {
+        ([0.0, 0.0, 0.0], 0.10, 0.05)
+    };
     let mut out = vec![0u8; (w * h * 4) as usize];
     for y in 0..h {
         for x in 0..w {
@@ -61,7 +84,11 @@ fn frame_pixels(w: i32, h: i32, radius: f32, hole: (f32, f32, f32, f32), hole_ra
             }
             let a = cov;
             let sd = round_sdf(px, py - shade_dy, hole, hole_radius);
-            let shade = if sd <= 0.0 { inner } else { peak * (1.0 - (sd / blur).clamp(0.0, 1.0)).powi(3) };
+            let shade = if sd <= 0.0 {
+                inner
+            } else {
+                peak * (1.0 - (sd / blur).clamp(0.0, 1.0)).powi(3)
+            };
             let ring = (cov - (0.5 - (d + 1.0)).clamp(0.0, 1.0)).clamp(0.0, 1.0) * edge_a;
             let i = ((y * w + x) * 4) as usize;
             for c in 0..3 {
@@ -138,6 +165,9 @@ enum Action {
     RecoveryReset,
     RecoveryCopy,
     RecoveryOpenFolder,
+    MonitorScope(nacre_core::settings::MonitorScope),
+    MonitorNext,
+    DockMonitor(nacre_core::settings::DockMonitorMode),
 }
 
 struct Region {
@@ -167,11 +197,27 @@ enum Thumb {
     Icon(nacre_core::settings::IconStyle),
 }
 
-const ACCENT_NAMES: [&str; 9] = ["Multiwarna", "Biru", "Ungu", "Merah Muda", "Merah", "Oranye", "Kuning", "Hijau", "Grafit"];
+const ACCENT_NAMES: [&str; 9] = [
+    "Multiwarna",
+    "Biru",
+    "Ungu",
+    "Merah Muda",
+    "Merah",
+    "Oranye",
+    "Kuning",
+    "Hijau",
+    "Grafit",
+];
 
 fn row_label(r: &RowDef) -> &'static str {
     match r {
-        RowDef::Toggle(l, ..) | RowDef::Seg(l, ..) | RowDef::Slider(l, ..) | RowDef::Pick(l, ..) | RowDef::Swatches(l, ..) | RowDef::Thumbs(l, ..) | RowDef::Text(l, ..) => l,
+        RowDef::Toggle(l, ..)
+        | RowDef::Seg(l, ..)
+        | RowDef::Slider(l, ..)
+        | RowDef::Pick(l, ..)
+        | RowDef::Swatches(l, ..)
+        | RowDef::Thumbs(l, ..)
+        | RowDef::Text(l, ..) => l,
         RowDef::Note(..) => "",
         RowDef::Radios(..) => "",
     }
@@ -180,7 +226,21 @@ fn row_label(r: &RowDef) -> &'static str {
 const DONATE_URL: &str = "https://saweria.co/kreativadev";
 
 fn user_name() -> String {
-    std::env::var("USERNAME").ok().filter(|u| !u.is_empty()).unwrap_or_else(|| "ARCHYT".to_string())
+    std::env::var("USERNAME")
+        .ok()
+        .filter(|u| !u.is_empty())
+        .unwrap_or_else(|| "ARCHYT".to_string())
+}
+
+fn monitor_label() -> String {
+    let monitors = nacre_platform::monitor::enumerate();
+    let settings = prefs::get();
+    monitors
+        .iter()
+        .find(|m| m.device_name == settings.selected_monitor.as_str())
+        .or_else(|| monitors.iter().find(|m| m.primary))
+        .map(|m| m.device_name.clone())
+        .unwrap_or_else(|| prefs::tr("Monitor utama").to_string())
 }
 
 struct Win {
@@ -221,7 +281,15 @@ pub fn open(comp: &Compositor) {
     let existing = WIN.with(|w| w.borrow().as_ref().map(|b| b.popup.hwnd));
     if let Some(h) = existing {
         unsafe {
-            let _ = SetWindowPos(h, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+            let _ = SetWindowPos(
+                h,
+                Some(HWND_TOPMOST),
+                0,
+                0,
+                0,
+                0,
+                SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+            );
         }
         return;
     }
@@ -233,21 +301,62 @@ pub fn open(comp: &Compositor) {
 
 fn create(comp: &Compositor) -> windows_core::Result<()> {
     let glass = side_glass(prefs::glass((10.0, 10.0), SIDE_RADIUS, Role::Themed));
-    let mut popup = Popup::new(comp, w!("ArchytSettings"), Some(proc), WINDOW_EX_STYLE(0), glass)?;
+    let mut popup = Popup::new(
+        comp,
+        w!("ArchytSettings"),
+        Some(proc),
+        WINDOW_EX_STYLE(0),
+        glass,
+    )?;
     let dpi = unsafe { GetDpiForWindow(popup.hwnd) }.max(96) as f32 / 96.0;
     let gfx = Gfx::shared(comp)?;
     let tier = {
         let c = sys::conditions();
-        if !c.transparency || c.battery_saver || c.remote_session { nacre_ui::glass::Tier::Solid } else { nacre_ui::glass::Tier::Full }
+        if !c.transparency || c.battery_saver || c.remote_session {
+            nacre_ui::glass::Tier::Solid
+        } else {
+            nacre_ui::glass::Tier::Full
+        }
     };
     let _ = popup.panel.set_tier(tier);
     let _ = popup.panel.set_radius(24.0 * dpi);
-    let mut win = Box::new(Win { popup, gfx, comp: comp.clone(), dpi, size: (0.0, 0.0), regions: vec![], cache: HashMap::new(), dragging: None, side: vec![], side_hover: None, side_scroll: 0.0, side_view: (0.0, 0.0), side_bar: None, side_drag: None, press: None, tab: 0, scroll: 0.0, content_h: 0.0, history: vec![0], hpos: 0, search: String::new(), search_focus: false, thumbs: HashMap::new(), edit: None, edit_buf: String::new(), frame: None, frame_key: (0, 0, false) });
+    let mut win = Box::new(Win {
+        popup,
+        gfx,
+        comp: comp.clone(),
+        dpi,
+        size: (0.0, 0.0),
+        regions: vec![],
+        cache: HashMap::new(),
+        dragging: None,
+        side: vec![],
+        side_hover: None,
+        side_scroll: 0.0,
+        side_view: (0.0, 0.0),
+        side_bar: None,
+        side_drag: None,
+        press: None,
+        tab: 0,
+        scroll: 0.0,
+        content_h: 0.0,
+        history: vec![0],
+        hpos: 0,
+        search: String::new(),
+        search_focus: false,
+        thumbs: HashMap::new(),
+        edit: None,
+        edit_buf: String::new(),
+        frame: None,
+        frame_key: (0, 0, false),
+    });
     win.render();
     let (sw, sh) = sys::screen_size();
     let (w, h) = (win.size.0 as i32, win.size.1 as i32);
     let top = ((sh - h) / 2).clamp(12, (sh - h - 12).max(12));
-    log::line("settings", &format!("layar={sw}x{sh} jendela={w}x{h} atas={top}"));
+    log::line(
+        "settings",
+        &format!("layar={sw}x{sh} jendela={w}x{h} atas={top}"),
+    );
     win.popup.set_rect((sw - w) / 2, top, w, h)?;
     win.frame();
     win.popup.show();
@@ -268,11 +377,22 @@ fn recolor(b: &Bitmap, rgb: [u8; 3]) -> Vec<u8> {
 }
 
 fn col(rgb: [u8; 3], a: u8) -> Color {
-    Color { A: a, R: rgb[0], G: rgb[1], B: rgb[2] }
+    Color {
+        A: a,
+        R: rgb[0],
+        G: rgb[1],
+        B: rgb[2],
+    }
 }
 
 impl Win {
-    fn surface(&mut self, s: &str, px: i32, weight: i32, rgb: [u8; 3]) -> Option<(CompositionDrawingSurface, i32, i32)> {
+    fn surface(
+        &mut self,
+        s: &str,
+        px: i32,
+        weight: i32,
+        rgb: [u8; 3],
+    ) -> Option<(CompositionDrawingSurface, i32, i32)> {
         let key = format!("{px}|{weight}|{rgb:?}|{s}");
         if let Some(v) = self.cache.get(&key) {
             return Some(v.clone());
@@ -292,9 +412,22 @@ impl Win {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn text(&mut self, parent: &ContainerVisual, s: &str, x: f32, y: f32, size: f32, weight: i32, rgb: [u8; 3], alpha: f32, anchor: u8) -> f32 {
+    fn text(
+        &mut self,
+        parent: &ContainerVisual,
+        s: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        weight: i32,
+        rgb: [u8; 3],
+        alpha: f32,
+        anchor: u8,
+    ) -> f32 {
         let px = (size * self.dpi).round() as i32;
-        let Some((surf, w, h)) = self.surface(s, px, weight, rgb) else { return 0.0 };
+        let Some((surf, w, h)) = self.surface(s, px, weight, rgb) else {
+            return 0.0;
+        };
         let left = match anchor {
             1 => x - w as f32 / 2.0,
             2 => x - w as f32,
@@ -305,8 +438,15 @@ impl Win {
             b.SetStretch(CompositionStretch::None)?;
             let v = self.comp.CreateSpriteVisual()?;
             v.SetBrush(&b)?;
-            v.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
-            v.SetOffset(Vector3 { X: left, Y: y, Z: 0.0 })?;
+            v.SetSize(Vector2 {
+                X: w as f32,
+                Y: h as f32,
+            })?;
+            v.SetOffset(Vector3 {
+                X: left,
+                Y: y,
+                Z: 0.0,
+            })?;
             v.SetOpacity(alpha)?;
             parent.Children()?.InsertAtTop(&v)
         };
@@ -335,15 +475,44 @@ impl Win {
 
     fn glass_knob(&self, parent: &ContainerVisual, x: f32, y: f32, w: f32, h: f32) {
         let d = self.dpi;
-        self.rect(parent, x - 1.0 * d, y + 1.0 * d, w + 2.0 * d, h + 2.0 * d, h / 2.0 + d, Color { A: 46, R: 0, G: 0, B: 0 });
+        self.rect(
+            parent,
+            x - 1.0 * d,
+            y + 1.0 * d,
+            w + 2.0 * d,
+            h + 2.0 * d,
+            h / 2.0 + d,
+            Color {
+                A: 46,
+                R: 0,
+                G: 0,
+                B: 0,
+            },
+        );
         let make = || -> windows_core::Result<()> {
             let geo = self.comp.CreateRoundedRectangleGeometry()?;
             geo.SetOffset(Vector2 { X: 0.5, Y: 0.5 })?;
-            geo.SetSize(Vector2 { X: (w - 1.0).max(0.0), Y: (h - 1.0).max(0.0) })?;
-            geo.SetCornerRadius(Vector2 { X: h / 2.0, Y: h / 2.0 })?;
+            geo.SetSize(Vector2 {
+                X: (w - 1.0).max(0.0),
+                Y: (h - 1.0).max(0.0),
+            })?;
+            geo.SetCornerRadius(Vector2 {
+                X: h / 2.0,
+                Y: h / 2.0,
+            })?;
             let shape = self.comp.CreateSpriteShapeWithGeometry(&geo)?;
-            shape.SetFillBrush(&self.comp.CreateColorBrushWithColor(Color { A: 92, R: 255, G: 255, B: 255 })?)?;
-            shape.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(Color { A: 190, R: 255, G: 255, B: 255 })?)?;
+            shape.SetFillBrush(&self.comp.CreateColorBrushWithColor(Color {
+                A: 92,
+                R: 255,
+                G: 255,
+                B: 255,
+            })?)?;
+            shape.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(Color {
+                A: 190,
+                R: 255,
+                G: 255,
+                B: 255,
+            })?)?;
             shape.SetStrokeThickness(1.0)?;
             let v = self.comp.CreateShapeVisual()?;
             v.SetSize(Vector2 { X: w, Y: h })?;
@@ -354,7 +523,15 @@ impl Win {
         let _ = make();
     }
 
-    fn glyph_icon(&mut self, parent: &ContainerVisual, g: &str, cx: f32, cy: f32, size: f32, rgb: [u8; 3]) {
+    fn glyph_icon(
+        &mut self,
+        parent: &ContainerVisual,
+        g: &str,
+        cx: f32,
+        cy: f32,
+        size: f32,
+        rgb: [u8; 3],
+    ) {
         let px = (size * self.dpi).round() as i32;
         let b = (size * 1.8 * self.dpi).round() as i32;
         let key = format!("ico|{px}|{rgb:?}|{g}");
@@ -362,9 +539,17 @@ impl Win {
         let (surf, w, h) = match hit {
             Some(v) => v,
             None => {
-                let Some(bmp) = render_face(g, &Style { px, weight: 400 }, ICON_FACE, b, b) else { return };
-                let Some((cd, cw, ch)) = nacre_core::symbols::crop_ink(&recolor(&bmp, rgb), bmp.w, bmp.h) else { return };
-                let Ok(sf) = self.gfx.surface_from_bgra(cw, ch, &cd) else { return };
+                let Some(bmp) = render_face(g, &Style { px, weight: 400 }, ICON_FACE, b, b) else {
+                    return;
+                };
+                let Some((cd, cw, ch)) =
+                    nacre_core::symbols::crop_ink(&recolor(&bmp, rgb), bmp.w, bmp.h)
+                else {
+                    return;
+                };
+                let Ok(sf) = self.gfx.surface_from_bgra(cw, ch, &cd) else {
+                    return;
+                };
                 let v = (sf, cw as i32, ch as i32);
                 self.cache.insert(key, v.clone());
                 v
@@ -375,14 +560,29 @@ impl Win {
             br.SetStretch(CompositionStretch::None)?;
             let v = self.comp.CreateSpriteVisual()?;
             v.SetBrush(&br)?;
-            v.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
-            v.SetOffset(Vector3 { X: cx - w as f32 / 2.0, Y: cy - h as f32 / 2.0, Z: 0.0 })?;
+            v.SetSize(Vector2 {
+                X: w as f32,
+                Y: h as f32,
+            })?;
+            v.SetOffset(Vector3 {
+                X: cx - w as f32 / 2.0,
+                Y: cy - h as f32 / 2.0,
+                Z: 0.0,
+            })?;
             parent.Children()?.InsertAtTop(&v)
         };
         let _ = make();
     }
 
-    fn sprite(&self, parent: &ContainerVisual, s: &CompositionDrawingSurface, x: f32, y: f32, w: f32, h: f32) {
+    fn sprite(
+        &self,
+        parent: &ContainerVisual,
+        s: &CompositionDrawingSurface,
+        x: f32,
+        y: f32,
+        w: f32,
+        h: f32,
+    ) {
         let make = || -> windows_core::Result<()> {
             let b = self.comp.CreateSurfaceBrushWithSurface(s)?;
             b.SetStretch(CompositionStretch::Fill)?;
@@ -395,7 +595,13 @@ impl Win {
         let _ = make();
     }
 
-    fn thumb_surface(&mut self, key: String, w: u32, h: u32, make: impl FnOnce() -> Vec<u8>) -> Option<CompositionDrawingSurface> {
+    fn thumb_surface(
+        &mut self,
+        key: String,
+        w: u32,
+        h: u32,
+        make: impl FnOnce() -> Vec<u8>,
+    ) -> Option<CompositionDrawingSurface> {
         if let Some(s) = self.thumbs.get(&key) {
             return Some(s.clone());
         }
@@ -433,7 +639,14 @@ impl Win {
     }
 
     fn region(&mut self, x: f32, y: f32, w: f32, h: f32, a: Action) {
-        self.regions.push(Region { x, y, w, h, a, scroll: true });
+        self.regions.push(Region {
+            x,
+            y,
+            w,
+            h,
+            a,
+            scroll: true,
+        });
     }
 
     fn hover_side(&mut self, hit: Option<u8>) {
@@ -441,15 +654,33 @@ impl Win {
             return;
         }
         for (page, on) in [(self.side_hover, false), (hit, true)] {
-            let Some((_, r, ic)) = self.side.iter().find(|e| Some(e.0) == page) else { continue };
+            let Some((_, r, ic)) = self.side.iter().find(|e| Some(e.0) == page) else {
+                continue;
+            };
             let to = if on { crate::motion::HOVER_ROW } else { 1.0 };
-            let _ = crate::motion::hover_pop(&self.comp, ic, Vector3 { X: r.0 + r.2 / 2.0, Y: r.1 + r.3 / 2.0, Z: 0.0 }, to);
+            let _ = crate::motion::hover_pop(
+                &self.comp,
+                ic,
+                Vector3 {
+                    X: r.0 + r.2 / 2.0,
+                    Y: r.1 + r.3 / 2.0,
+                    Z: 0.0,
+                },
+                to,
+            );
         }
         self.side_hover = hit;
     }
 
     fn region_fixed(&mut self, x: f32, y: f32, w: f32, h: f32, a: Action) {
-        self.regions.push(Region { x, y, w, h, a, scroll: false });
+        self.regions.push(Region {
+            x,
+            y,
+            w,
+            h,
+            a,
+            scroll: false,
+        });
     }
 
     fn spec(id: u8) -> (f32, f32, &'static str) {
@@ -490,56 +721,182 @@ impl Win {
         }
     }
 
-    fn card(&mut self, c: &ContainerVisual, y0: f32, rows: &[RowDef], look: &nacre_core::settings::Look) -> f32 {
+    fn card(
+        &mut self,
+        c: &ContainerVisual,
+        y0: f32,
+        rows: &[RowDef],
+        look: &nacre_core::settings::Look,
+    ) -> f32 {
         let d = self.dpi;
         let (x0, cw) = (CONTENT_X * d, CONTENT_W * d);
         let total: f32 = rows.iter().map(|r| Self::row_height(r) * d).sum();
-        self.rect(c, x0, y0, cw, total, 12.0 * d, col(look.fg, if look.dark { 22 } else { 16 }));
+        self.rect(
+            c,
+            x0,
+            y0,
+            cw,
+            total,
+            12.0 * d,
+            col(look.fg, if look.dark { 22 } else { 16 }),
+        );
         let mut y = y0;
         let accent = prefs::accent();
         for (i, r) in rows.iter().enumerate() {
             let rh = Self::row_height(r) * d;
             if i > 0 && !matches!(r, RowDef::Radios(..)) {
-                self.rect(c, x0 + 16.0 * d, y, cw - 32.0 * d, 1.0, 0.0, col(look.fg, 28));
+                self.rect(
+                    c,
+                    x0 + 16.0 * d,
+                    y,
+                    cw - 32.0 * d,
+                    1.0,
+                    0.0,
+                    col(look.fg, 28),
+                );
             }
             let (lx, rx) = (x0 + 16.0 * d, x0 + cw - 16.0 * d);
             match r {
                 RowDef::Toggle(label, on, act) => {
-                    self.text(c, label, lx, y + (rh - 17.0 * d) / 2.0, 13.5, 400, look.fg, 0.95, 0);
+                    self.text(
+                        c,
+                        label,
+                        lx,
+                        y + (rh - 17.0 * d) / 2.0,
+                        13.5,
+                        400,
+                        look.fg,
+                        0.95,
+                        0,
+                    );
                     let (tw, th) = (46.0 * d, 22.0 * d);
                     let (tx, ty) = (rx - tw, y + (rh - th) / 2.0);
-                    self.rect(c, tx, ty, tw, th, th / 2.0, if *on { col(accent, 255) } else { col(look.fg, 60) });
+                    self.rect(
+                        c,
+                        tx,
+                        ty,
+                        tw,
+                        th,
+                        th / 2.0,
+                        if *on {
+                            col(accent, 255)
+                        } else {
+                            col(look.fg, 60)
+                        },
+                    );
                     let knob = th - 4.0 * d;
-                    let pressed = self.press.map_or(false, |(px, py)| px >= x0 && px < x0 + cw && py + self.scroll >= y && py + self.scroll < y + rh && py > VIEW_TOP * d);
+                    let pressed = self.press.map_or(false, |(px, py)| {
+                        px >= x0
+                            && px < x0 + cw
+                            && py + self.scroll >= y
+                            && py + self.scroll < y + rh
+                            && py > VIEW_TOP * d
+                    });
                     let kw = if pressed { knob * 1.8 } else { knob * 1.55 };
-                    let kx = if *on { tx + tw - kw - 2.0 * d } else { tx + 2.0 * d };
+                    let kx = if *on {
+                        tx + tw - kw - 2.0 * d
+                    } else {
+                        tx + 2.0 * d
+                    };
                     if pressed {
                         self.glass_knob(c, kx, ty + 2.0 * d, kw, knob);
                     } else {
-                        self.rect(c, kx, ty + 2.0 * d, kw, knob, knob / 2.0, Color { A: 255, R: 255, G: 255, B: 255 });
+                        self.rect(
+                            c,
+                            kx,
+                            ty + 2.0 * d,
+                            kw,
+                            knob,
+                            knob / 2.0,
+                            Color {
+                                A: 255,
+                                R: 255,
+                                G: 255,
+                                B: 255,
+                            },
+                        );
                     }
                     self.region(x0, y, cw, rh, *act);
                 }
                 RowDef::Seg(label, opts, sel) => {
-                    self.text(c, label, lx, y + (rh - 17.0 * d) / 2.0, 13.5, 400, look.fg, 0.95, 0);
-                    let texts: Vec<f32> = opts.iter().map(|(t, _)| measure(t, &Style { px: (12.5 * d).round() as i32, weight: 500 }).0 as f32).collect();
-                    let avail = (rx - lx) - measure(label, &Style { px: (13.5 * d).round() as i32, weight: 400 }).0 as f32 - 28.0 * d;
-                    let need = |pad: f32, min: f32| texts.iter().map(|w| (w + pad).max(min)).sum::<f32>() + 6.0 * d;
-                    let (pad, min) = if need(32.0 * d, 66.0 * d) <= avail { (32.0 * d, 66.0 * d) } else { (18.0 * d, 48.0 * d) };
+                    self.text(
+                        c,
+                        label,
+                        lx,
+                        y + (rh - 17.0 * d) / 2.0,
+                        13.5,
+                        400,
+                        look.fg,
+                        0.95,
+                        0,
+                    );
+                    let texts: Vec<f32> = opts
+                        .iter()
+                        .map(|(t, _)| {
+                            measure(
+                                t,
+                                &Style {
+                                    px: (12.5 * d).round() as i32,
+                                    weight: 500,
+                                },
+                            )
+                            .0 as f32
+                        })
+                        .collect();
+                    let avail = (rx - lx)
+                        - measure(
+                            label,
+                            &Style {
+                                px: (13.5 * d).round() as i32,
+                                weight: 400,
+                            },
+                        )
+                        .0 as f32
+                        - 28.0 * d;
+                    let need = |pad: f32, min: f32| {
+                        texts.iter().map(|w| (w + pad).max(min)).sum::<f32>() + 6.0 * d
+                    };
+                    let (pad, min) = if need(32.0 * d, 66.0 * d) <= avail {
+                        (32.0 * d, 66.0 * d)
+                    } else {
+                        (18.0 * d, 48.0 * d)
+                    };
                     let widths: Vec<f32> = texts.iter().map(|w| (w + pad).max(min)).collect();
                     let total_w: f32 = widths.iter().sum::<f32>() + 6.0 * d;
                     let (bx, bh) = (rx - total_w, 26.0 * d);
                     let by = y + (rh - bh) / 2.0;
                     self.rect(c, bx, by, total_w, bh, bh / 2.0, col(look.fg, 30));
-                    let inverse = if look.dark { [10u8, 10, 12] } else { [255u8, 255, 255] };
+                    let inverse = if look.dark {
+                        [10u8, 10, 12]
+                    } else {
+                        [255u8, 255, 255]
+                    };
                     let mut sx = bx + 3.0 * d;
                     for (i, (t, act)) in opts.iter().enumerate() {
                         let on = i == *sel;
                         if on {
-                            self.rect(c, sx, by + 3.0 * d, widths[i], bh - 6.0 * d, (bh - 6.0 * d) / 2.0, col(look.fg, 235));
+                            self.rect(
+                                c,
+                                sx,
+                                by + 3.0 * d,
+                                widths[i],
+                                bh - 6.0 * d,
+                                (bh - 6.0 * d) / 2.0,
+                                col(look.fg, 235),
+                            );
                         }
                         let rgb = if on { inverse } else { look.fg };
-                        self.text(c, t, sx + widths[i] / 2.0, by + (bh - 16.0 * d) / 2.0 - 1.0, 12.5, if on { 600 } else { 500 }, rgb, if on { 1.0 } else { 0.85 }, 1);
+                        self.text(
+                            c,
+                            t,
+                            sx + widths[i] / 2.0,
+                            by + (bh - 16.0 * d) / 2.0 - 1.0,
+                            12.5,
+                            if on { 600 } else { 500 },
+                            rgb,
+                            if on { 1.0 } else { 0.85 },
+                            1,
+                        );
                         self.region(sx, y, widths[i], rh, *act);
                         sx += widths[i];
                     }
@@ -547,24 +904,86 @@ impl Win {
                 RowDef::Slider(label, value, id) => {
                     let (min, max, unit) = Self::spec(*id);
                     let frac = ((*value as f32 - min) / (max - min)).clamp(0.0, 1.0);
-                    self.text(c, label, lx, y + (rh - 17.0 * d) / 2.0, 13.5, 400, look.fg, 0.95, 0);
-                    self.text(c, &format!("{value}{unit}"), rx, y + (rh - 17.0 * d) / 2.0, 12.5, 500, look.fg, 0.6, 2);
+                    self.text(
+                        c,
+                        label,
+                        lx,
+                        y + (rh - 17.0 * d) / 2.0,
+                        13.5,
+                        400,
+                        look.fg,
+                        0.95,
+                        0,
+                    );
+                    self.text(
+                        c,
+                        &format!("{value}{unit}"),
+                        rx,
+                        y + (rh - 17.0 * d) / 2.0,
+                        12.5,
+                        500,
+                        look.fg,
+                        0.6,
+                        2,
+                    );
                     let (tw, th) = (190.0 * d, 5.0 * d);
                     let tx = rx - 56.0 * d - tw;
                     let ty = y + rh / 2.0 - th / 2.0;
                     self.rect(c, tx, ty, tw, th, th / 2.0, col(look.fg, 50));
-                    self.rect(c, tx, ty, (tw * frac).max(th), th, th / 2.0, col(accent, 255));
+                    self.rect(
+                        c,
+                        tx,
+                        ty,
+                        (tw * frac).max(th),
+                        th,
+                        th / 2.0,
+                        col(accent, 255),
+                    );
                     let knob = 18.0 * d;
                     if self.dragging.map(|(i, _, _)| i) == Some(*id) {
                         let (kw, kh) = (knob * 1.9, knob * 1.25);
-                        let cx = (tx + tw * frac).clamp(tx + kw / 2.0 - knob / 4.0, tx + tw - kw / 2.0 + knob / 4.0);
+                        let cx = (tx + tw * frac)
+                            .clamp(tx + kw / 2.0 - knob / 4.0, tx + tw - kw / 2.0 + knob / 4.0);
                         self.glass_knob(c, cx - kw / 2.0, ty + th / 2.0 - kh / 2.0, kw, kh);
                     } else {
-                        let kx = (tx + tw * frac - knob / 2.0).clamp(tx - knob / 4.0, tx + tw - knob * 0.75);
-                        self.rect(c, kx - 1.0 * d, ty + th / 2.0 - knob / 2.0, knob + 2.0 * d, knob + 2.0 * d, knob / 2.0 + d, Color { A: 60, R: 0, G: 0, B: 0 });
-                        self.rect(c, kx, ty + th / 2.0 - knob / 2.0 - 1.0 * d, knob, knob, knob / 2.0, Color { A: 255, R: 255, G: 255, B: 255 });
+                        let kx = (tx + tw * frac - knob / 2.0)
+                            .clamp(tx - knob / 4.0, tx + tw - knob * 0.75);
+                        self.rect(
+                            c,
+                            kx - 1.0 * d,
+                            ty + th / 2.0 - knob / 2.0,
+                            knob + 2.0 * d,
+                            knob + 2.0 * d,
+                            knob / 2.0 + d,
+                            Color {
+                                A: 60,
+                                R: 0,
+                                G: 0,
+                                B: 0,
+                            },
+                        );
+                        self.rect(
+                            c,
+                            kx,
+                            ty + th / 2.0 - knob / 2.0 - 1.0 * d,
+                            knob,
+                            knob,
+                            knob / 2.0,
+                            Color {
+                                A: 255,
+                                R: 255,
+                                G: 255,
+                                B: 255,
+                            },
+                        );
                     }
-                    self.region(tx - 8.0 * d, y + 4.0 * d, tw + 16.0 * d, rh - 8.0 * d, Action::Slider(*id, tx, tw));
+                    self.region(
+                        tx - 8.0 * d,
+                        y + 4.0 * d,
+                        tw + 16.0 * d,
+                        rh - 8.0 * d,
+                        Action::Slider(*id, tx, tw),
+                    );
                 }
                 RowDef::Swatches(label, sel) => {
                     self.text(c, label, lx, y + 13.0 * d, 13.5, 400, look.fg, 0.95, 0);
@@ -577,17 +996,54 @@ impl Win {
                         if i == 0 {
                             let key = format!("multi|{}", dia.round());
                             let px = dia.round() as u32;
-                            if let Some(s) = self.thumb_surface(key, px, px, || nacre_core::preview::multicolor(px)) {
+                            if let Some(s) = self
+                                .thumb_surface(key, px, px, || nacre_core::preview::multicolor(px))
+                            {
                                 self.sprite(c, &s, sx, cy, dia, dia);
                             }
                         } else {
-                            self.rect(c, sx, cy, dia, dia, dia / 2.0, col(nacre_core::settings::ACCENTS[i - 1], 255));
+                            self.rect(
+                                c,
+                                sx,
+                                cy,
+                                dia,
+                                dia,
+                                dia / 2.0,
+                                col(nacre_core::settings::ACCENTS[i - 1], 255),
+                            );
                         }
                         if i == *sel {
-                            self.rect(c, sx + dia * 0.32, cy + dia * 0.32, dia * 0.36, dia * 0.36, dia * 0.18, Color { A: 255, R: 255, G: 255, B: 255 });
-                            self.text(c, prefs::tr(ACCENT_NAMES[i]), sx + dia / 2.0, cy + dia + 5.0 * d, 10.5, 500, look.fg, 0.7, 1);
+                            self.rect(
+                                c,
+                                sx + dia * 0.32,
+                                cy + dia * 0.32,
+                                dia * 0.36,
+                                dia * 0.36,
+                                dia * 0.18,
+                                Color {
+                                    A: 255,
+                                    R: 255,
+                                    G: 255,
+                                    B: 255,
+                                },
+                            );
+                            self.text(
+                                c,
+                                prefs::tr(ACCENT_NAMES[i]),
+                                sx + dia / 2.0,
+                                cy + dia + 5.0 * d,
+                                10.5,
+                                500,
+                                look.fg,
+                                0.7,
+                                1,
+                            );
                         }
-                        let v = if i == 0 { nacre_core::settings::ACCENT_MULTI } else { (i - 1) as u8 };
+                        let v = if i == 0 {
+                            nacre_core::settings::ACCENT_MULTI
+                        } else {
+                            (i - 1) as u8
+                        };
                         self.region(sx - 2.0 * d, y, dia + 4.0 * d, rh, Action::Accent(v));
                         sx += dia + gap;
                     }
@@ -595,7 +1051,11 @@ impl Win {
                 RowDef::Thumbs(label, opts, sel) => {
                     self.text(c, label, lx, y + 14.0 * d, 13.5, 400, look.fg, 0.95, 0);
                     let icon_kind = matches!(opts.first().map(|o| o.1), Some(Thumb::Icon(_)));
-                    let (tw, th) = if icon_kind { (48.0 * d, 48.0 * d) } else { (70.0 * d, 46.0 * d) };
+                    let (tw, th) = if icon_kind {
+                        (48.0 * d, 48.0 * d)
+                    } else {
+                        (70.0 * d, 46.0 * d)
+                    };
                     let gap = 16.0 * d;
                     let total = opts.len() as f32 * tw + (opts.len() as f32 - 1.0) * gap;
                     let mut x = rx - total;
@@ -606,21 +1066,63 @@ impl Win {
                         let on = i == *sel;
                         let r = if icon_kind { tw * 0.22 } else { th * 0.14 };
                         if on {
-                            self.rect(c, x - 3.0 * d, ty - 3.0 * d, tw + 6.0 * d, th + 6.0 * d, r + 3.0 * d, col(accent, 255));
-                            self.rect(c, x - 1.0 * d, ty - 1.0 * d, tw + 2.0 * d, th + 2.0 * d, r + 1.0 * d, col(if look.dark { [30, 30, 34] } else { [246, 246, 248] }, 255));
+                            self.rect(
+                                c,
+                                x - 3.0 * d,
+                                ty - 3.0 * d,
+                                tw + 6.0 * d,
+                                th + 6.0 * d,
+                                r + 3.0 * d,
+                                col(accent, 255),
+                            );
+                            self.rect(
+                                c,
+                                x - 1.0 * d,
+                                ty - 1.0 * d,
+                                tw + 2.0 * d,
+                                th + 2.0 * d,
+                                r + 1.0 * d,
+                                col(
+                                    if look.dark {
+                                        [30, 30, 34]
+                                    } else {
+                                        [246, 246, 248]
+                                    },
+                                    255,
+                                ),
+                            );
                         }
                         let (pw, ph) = (tw.round() as u32, th.round() as u32);
                         let surf = match *kind {
-                            Thumb::Appear(k) => self.thumb_surface(format!("appear|{k}|{pw}x{ph}"), pw, ph, || nacre_core::preview::appearance(k, pw, ph)),
+                            Thumb::Appear(k) => {
+                                self.thumb_surface(format!("appear|{k}|{pw}x{ph}"), pw, ph, || {
+                                    nacre_core::preview::appearance(k, pw, ph)
+                                })
+                            }
                             Thumb::Icon(st) => {
                                 let tint = s0.icon_tint;
-                                self.thumb_surface(format!("icon|{st:?}|{tint}|{dark_icons}|{pw}"), pw, pw, || nacre_core::preview::icon_tile(st, tint, dark_icons, pw))
+                                self.thumb_surface(
+                                    format!("icon|{st:?}|{tint}|{dark_icons}|{pw}"),
+                                    pw,
+                                    pw,
+                                    || nacre_core::preview::icon_tile(st, tint, dark_icons, pw),
+                                )
                             }
                         };
                         if let Some(sf) = surf {
                             self.sprite(c, &sf, x, ty, tw, th);
                         }
-                        self.text(c, name, x + tw / 2.0, ty + th + 6.0 * d, 11.5, if on { 600 } else { 400 }, look.fg, if on { 1.0 } else { 0.7 }, 1);
+                        self.text(
+                            c,
+                            name,
+                            x + tw / 2.0,
+                            ty + th + 6.0 * d,
+                            11.5,
+                            if on { 600 } else { 400 },
+                            look.fg,
+                            if on { 1.0 } else { 0.7 },
+                            1,
+                        );
                         self.region(x - 4.0 * d, y, tw + 8.0 * d, rh, *act);
                         x += tw + gap;
                     }
@@ -628,29 +1130,99 @@ impl Win {
                 RowDef::Radios(opts, sel) => {
                     let rpx = (12.5 * d).round() as i32;
                     let dia = 14.0 * d;
-                    let widths: Vec<f32> = opts.iter().map(|(t, _)| dia + 6.0 * d + measure(t, &Style { px: rpx, weight: 400 }).0 as f32 + 16.0 * d).collect();
+                    let widths: Vec<f32> = opts
+                        .iter()
+                        .map(|(t, _)| {
+                            dia + 6.0 * d
+                                + measure(
+                                    t,
+                                    &Style {
+                                        px: rpx,
+                                        weight: 400,
+                                    },
+                                )
+                                .0 as f32
+                                + 16.0 * d
+                        })
+                        .collect();
                     let mut x = rx - widths.iter().sum::<f32>() + 16.0 * d;
                     let cy = y + rh / 2.0 - 4.0 * d;
                     for (i, (t, act)) in opts.iter().enumerate() {
                         let on = i == *sel;
                         if on {
                             self.rect(c, x, cy - dia / 2.0, dia, dia, dia / 2.0, col(accent, 255));
-                            self.rect(c, x + dia * 0.32, cy - dia * 0.18, dia * 0.36, dia * 0.36, dia * 0.18, Color { A: 255, R: 255, G: 255, B: 255 });
+                            self.rect(
+                                c,
+                                x + dia * 0.32,
+                                cy - dia * 0.18,
+                                dia * 0.36,
+                                dia * 0.36,
+                                dia * 0.18,
+                                Color {
+                                    A: 255,
+                                    R: 255,
+                                    G: 255,
+                                    B: 255,
+                                },
+                            );
                         } else {
                             self.rect(c, x, cy - dia / 2.0, dia, dia, dia / 2.0, col(look.fg, 70));
-                            self.rect(c, x + 1.2 * d, cy - dia / 2.0 + 1.2 * d, dia - 2.4 * d, dia - 2.4 * d, dia / 2.0 - 1.2 * d, col(if look.dark { [44, 44, 48] } else { [244, 244, 246] }, 255));
+                            self.rect(
+                                c,
+                                x + 1.2 * d,
+                                cy - dia / 2.0 + 1.2 * d,
+                                dia - 2.4 * d,
+                                dia - 2.4 * d,
+                                dia / 2.0 - 1.2 * d,
+                                col(
+                                    if look.dark {
+                                        [44, 44, 48]
+                                    } else {
+                                        [244, 244, 246]
+                                    },
+                                    255,
+                                ),
+                            );
                         }
-                        self.text(c, t, x + dia + 6.0 * d, cy - 8.0 * d, 12.5, 400, look.fg, 0.9, 0);
+                        self.text(
+                            c,
+                            t,
+                            x + dia + 6.0 * d,
+                            cy - 8.0 * d,
+                            12.5,
+                            400,
+                            look.fg,
+                            0.9,
+                            0,
+                        );
                         self.region(x - 4.0 * d, y, widths[i], rh, *act);
                         x += widths[i];
                     }
                 }
                 RowDef::Text(label, value, hint, field) => {
-                    self.text(c, label, lx, y + (rh - 17.0 * d) / 2.0, 13.5, 400, look.fg, 0.95, 0);
+                    self.text(
+                        c,
+                        label,
+                        lx,
+                        y + (rh - 17.0 * d) / 2.0,
+                        13.5,
+                        400,
+                        look.fg,
+                        0.95,
+                        0,
+                    );
                     let editing = self.edit == Some(*field);
                     let (bw, bh) = (240.0 * d, 26.0 * d);
                     let (bx, by) = (rx - bw, y + (rh - bh) / 2.0);
-                    self.rect(c, bx, by, bw, bh, bh / 2.0, col(look.fg, if editing { 40 } else { 26 }));
+                    self.rect(
+                        c,
+                        bx,
+                        by,
+                        bw,
+                        bh,
+                        bh / 2.0,
+                        col(look.fg, if editing { 40 } else { 26 }),
+                    );
                     if editing {
                         self.rect(c, bx, by, bw, bh, bh / 2.0, col(accent, 40));
                     }
@@ -661,20 +1233,79 @@ impl Win {
                     } else {
                         (value.clone(), 0.95)
                     };
-                    self.text(c, &shown, bx + 12.0 * d, by + (bh - 16.0 * d) / 2.0 - 1.0, 12.5, 500, look.fg, op, 0);
+                    self.text(
+                        c,
+                        &shown,
+                        bx + 12.0 * d,
+                        by + (bh - 16.0 * d) / 2.0 - 1.0,
+                        12.5,
+                        500,
+                        look.fg,
+                        op,
+                        0,
+                    );
                     self.region(bx, y, bw, rh, Action::EditText(*field));
                 }
                 RowDef::Note(text) => {
-                    self.text(c, text, lx, y + (rh - 14.0 * d) / 2.0, 10.5, 400, look.fg, 0.72, 0);
+                    self.text(
+                        c,
+                        text,
+                        lx,
+                        y + (rh - 14.0 * d) / 2.0,
+                        10.5,
+                        400,
+                        look.fg,
+                        0.72,
+                        0,
+                    );
                 }
                 RowDef::Pick(label, value, act) => {
-                    self.text(c, label, lx, y + (rh - 17.0 * d) / 2.0, 13.5, 400, look.fg, 0.95, 0);
-                    let vw = (measure(value, &Style { px: (12.5 * d).round() as i32, weight: 500 }).0 as f32 + 44.0 * d).max(96.0 * d);
+                    self.text(
+                        c,
+                        label,
+                        lx,
+                        y + (rh - 17.0 * d) / 2.0,
+                        13.5,
+                        400,
+                        look.fg,
+                        0.95,
+                        0,
+                    );
+                    let vw = (measure(
+                        value,
+                        &Style {
+                            px: (12.5 * d).round() as i32,
+                            weight: 500,
+                        },
+                    )
+                    .0 as f32
+                        + 44.0 * d)
+                        .max(96.0 * d);
                     let (bx, bh) = (rx - vw, 26.0 * d);
                     let by = y + (rh - bh) / 2.0;
                     self.rect(c, bx, by, vw, bh, bh / 2.0, col(look.fg, 30));
-                    self.text(c, value, bx + 14.0 * d, by + (bh - 16.0 * d) / 2.0 - 1.0, 12.5, 500, look.fg, 1.0, 0);
-                    self.text(c, "\u{2303}", bx + vw - 14.0 * d, by + (bh - 16.0 * d) / 2.0, 10.0, 600, look.fg, 0.6, 1);
+                    self.text(
+                        c,
+                        value,
+                        bx + 14.0 * d,
+                        by + (bh - 16.0 * d) / 2.0 - 1.0,
+                        12.5,
+                        500,
+                        look.fg,
+                        1.0,
+                        0,
+                    );
+                    self.text(
+                        c,
+                        "\u{2303}",
+                        bx + vw - 14.0 * d,
+                        by + (bh - 16.0 * d) / 2.0,
+                        10.0,
+                        600,
+                        look.fg,
+                        0.6,
+                        1,
+                    );
                     self.region(x0, y, cw, rh, *act);
                 }
             }
@@ -686,7 +1317,11 @@ impl Win {
     fn page(&self, page: u8) -> Vec<(Option<&'static str>, Vec<RowDef>)> {
         let s = prefs::get();
         let behaviors = |make: fn(Behavior) -> Action| -> Vec<(&'static str, Action)> {
-            [(prefs::tr("Tetap"), Behavior::Fixed), (prefs::tr("Menimpa"), Behavior::Overlay), (prefs::tr("Pintar"), Behavior::Smart)]
+            [
+                (prefs::tr("Tetap"), Behavior::Fixed),
+                (prefs::tr("Menimpa"), Behavior::Overlay),
+                (prefs::tr("Pintar"), Behavior::Smart),
+            ]
                 .into_iter()
                 .map(|(t, b)| (t, make(b)))
                 .collect()
@@ -698,28 +1333,74 @@ impl Win {
         };
         match page {
             0 => vec![
-                (None, vec![RowDef::Seg(prefs::tr("Bahasa"), vec![("Indonesia", Action::Lang(Lang::Id)), ("English", Action::Lang(Lang::En))], if s.lang == Lang::Id { 0 } else { 1 })]),
+                (
+                    None,
+                    vec![RowDef::Seg(
+                        prefs::tr("Bahasa"),
+                        vec![
+                            ("Indonesia", Action::Lang(Lang::Id)),
+                            ("English", Action::Lang(Lang::En)),
+                        ],
+                        if s.lang == Lang::Id { 0 } else { 1 },
+                    )],
+                ),
                 (
                     Some(prefs::tr("Sistem")),
                     vec![
-                        RowDef::Toggle(prefs::tr("Jalankan saat login Windows"), s.autostart, Action::Autostart),
-                        RowDef::Toggle(prefs::tr("Sembunyikan taskbar Windows"), s.takeover, Action::Takeover),
-                        RowDef::Toggle(prefs::tr("Sembunyikan ikon desktop saat ARCHYT berjalan"), s.hide_desktop_icons, Action::HideIcons),
-                        RowDef::Toggle(prefs::tr("Selalu di atas jendela layar penuh"), s.above_fullscreen, Action::AboveFull),
-                        RowDef::Toggle(prefs::tr("Pintasan cepat (Alt+` ganti jendela app)"), s.mac_shortcuts, Action::MacKeys),
-                        RowDef::Toggle(prefs::tr("Indikator tombol (Caps Lock, Num Lock, Touchpad)"), s.key_osd, Action::KeyOsd),
+                        RowDef::Toggle(
+                            prefs::tr("Jalankan saat login Windows"),
+                            s.autostart,
+                            Action::Autostart,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Sembunyikan taskbar Windows"),
+                            s.takeover,
+                            Action::Takeover,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Sembunyikan ikon desktop saat ARCHYT berjalan"),
+                            s.hide_desktop_icons,
+                            Action::HideIcons,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Selalu di atas jendela layar penuh"),
+                            s.above_fullscreen,
+                            Action::AboveFull,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Pintasan cepat (Alt+` ganti jendela app)"),
+                            s.mac_shortcuts,
+                            Action::MacKeys,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Indikator tombol (Caps Lock, Num Lock, Touchpad)"),
+                            s.key_osd,
+                            Action::KeyOsd,
+                        ),
                     ],
                 ),
                 (
                     Some(prefs::tr("Jendela")),
                     vec![
-                        RowDef::Toggle(prefs::tr("Animasi jendela (minimize, tutup, buka)"), s.anim, Action::Anim),
-                        RowDef::Toggle(prefs::tr("Bayangan halus di bawah jendela aktif"), s.win_shadow, Action::WinShadow),
+                        RowDef::Toggle(
+                            prefs::tr("Animasi jendela (minimize, tutup, buka)"),
+                            s.anim,
+                            Action::Anim,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Bayangan halus di bawah jendela aktif"),
+                            s.win_shadow,
+                            Action::WinShadow,
+                        ),
                     ],
                 ),
                 (
                     Some(prefs::tr("Tentang")),
-                    vec![RowDef::Pick(prefs::tr("Dibuat oleh kreativa.dev"), prefs::tr("Belikan aku kopi").to_string(), Action::Donate)],
+                    vec![RowDef::Pick(
+                        prefs::tr("Dibuat oleh kreativa.dev"),
+                        prefs::tr("Belikan aku kopi").to_string(),
+                        Action::Donate,
+                    )],
                 ),
             ],
             1 => vec![
@@ -727,10 +1408,58 @@ impl Win {
                     None,
                     vec![
                         RowDef::Toggle(prefs::tr("Aktifkan Deck"), s.dock_enabled, Action::DockOn),
-                        RowDef::Seg(prefs::tr("Perilaku"), behaviors(Action::Dock), beh_idx(s.dock)),
-                        RowDef::Seg(prefs::tr("Efek minimize"), vec![(prefs::tr("Funnel"), Action::MinEffect(0)), (prefs::tr("Skala"), Action::MinEffect(1)), (prefs::tr("Tanpa animasi"), Action::MinEffect(2))], s.min_effect as usize),
-                        RowDef::Toggle(prefs::tr("Ikon seragam (squircle)"), s.dock_plates, Action::DockPlates),
-                        RowDef::Toggle(prefs::tr("Tumpukan Unduhan"), s.downloads_stack, Action::DownloadsStack),
+                        RowDef::Seg(
+                            prefs::tr("Perilaku"),
+                            behaviors(Action::Dock),
+                            beh_idx(s.dock),
+                        ),
+                        RowDef::Seg(
+                            prefs::tr("Penempatan Deck"),
+                            vec![
+                                (
+                                    prefs::tr("Monitor utama"),
+                                    Action::DockMonitor(
+                                        nacre_core::settings::DockMonitorMode::Primary,
+                                    ),
+                                ),
+                                (
+                                    prefs::tr("Monitor terpilih"),
+                                    Action::DockMonitor(
+                                        nacre_core::settings::DockMonitorMode::Selected,
+                                    ),
+                                ),
+                                (
+                                    prefs::tr("Ikuti kursor"),
+                                    Action::DockMonitor(
+                                        nacre_core::settings::DockMonitorMode::FollowCursor,
+                                    ),
+                                ),
+                            ],
+                            match s.dock_monitor_mode {
+                                nacre_core::settings::DockMonitorMode::Primary => 0,
+                                nacre_core::settings::DockMonitorMode::Selected => 1,
+                                nacre_core::settings::DockMonitorMode::FollowCursor => 2,
+                            },
+                        ),
+                        RowDef::Seg(
+                            prefs::tr("Efek minimize"),
+                            vec![
+                                (prefs::tr("Funnel"), Action::MinEffect(0)),
+                                (prefs::tr("Skala"), Action::MinEffect(1)),
+                                (prefs::tr("Tanpa animasi"), Action::MinEffect(2)),
+                            ],
+                            s.min_effect as usize,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Ikon seragam (squircle)"),
+                            s.dock_plates,
+                            Action::DockPlates,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Tumpukan Unduhan"),
+                            s.downloads_stack,
+                            Action::DownloadsStack,
+                        ),
                     ],
                 ),
                 (
@@ -744,49 +1473,108 @@ impl Win {
                     ],
                 ),
             ],
-            2 => vec![(
+            2 => vec![
+                (
                 None,
                 vec![
-                    RowDef::Toggle(prefs::tr("Aktifkan Visor"), s.notch_enabled, Action::NotchOn),
-                    RowDef::Seg(prefs::tr("Bentuk"), vec![(prefs::tr("Visor"), Action::NotchShape(false)), (prefs::tr("Capsule"), Action::NotchShape(true))], if s.notch_island { 1 } else { 0 }),
-                    RowDef::Seg(prefs::tr("Perilaku"), behaviors(Action::Notch), beh_idx(s.notch)),
+                        RowDef::Toggle(
+                            prefs::tr("Aktifkan Visor"),
+                            s.notch_enabled,
+                            Action::NotchOn,
+                        ),
+                        RowDef::Seg(
+                            prefs::tr("Bentuk"),
+                            vec![
+                                (prefs::tr("Visor"), Action::NotchShape(false)),
+                                (prefs::tr("Capsule"), Action::NotchShape(true)),
+                            ],
+                            if s.notch_island { 1 } else { 0 },
+                        ),
+                        RowDef::Seg(
+                            prefs::tr("Perilaku"),
+                            behaviors(Action::Notch),
+                            beh_idx(s.notch),
+                        ),
                     RowDef::Slider(prefs::tr("Kebulatan sudut"), s.notch_round, 3),
-                    RowDef::Toggle(prefs::tr("Buka otomatis saat kursor di Visor"), s.notch_hover_open, Action::HoverOpen),
+                        RowDef::Toggle(
+                            prefs::tr("Buka otomatis saat kursor di Visor"),
+                            s.notch_hover_open,
+                            Action::HoverOpen,
+                        ),
                 ],
-            ), (
-                Some(prefs::tr("Saat Visor diam")),
-                {
-                    let name = if s.greet_name.is_empty() { user_name() } else { s.greet_name.as_str().to_string() };
+                ),
+                (Some(prefs::tr("Saat Visor diam")), {
+                    let name = if s.greet_name.is_empty() {
+                        user_name()
+                    } else {
+                        s.greet_name.as_str().to_string()
+                    };
                     let hour = nacre_platform::time::local_now().hour;
                     let auto = nacre_core::notch::glance::greeting_text("", &name, hour, s.lang);
                     vec![
                         RowDef::Seg(
                             prefs::tr("Tampilkan"),
-                            vec![(prefs::tr("Sapaan & info"), Action::NotchIdle(0)), (prefs::tr("Musik & lirik"), Action::NotchIdle(2)), (prefs::tr("Kosong"), Action::NotchIdle(1))],
+                            vec![
+                                (prefs::tr("Sapaan & info"), Action::NotchIdle(0)),
+                                (prefs::tr("Musik & lirik"), Action::NotchIdle(2)),
+                                (prefs::tr("Kosong"), Action::NotchIdle(1)),
+                            ],
                             match s.notch_idle {
                                 0 => 0,
                                 2 => 1,
                                 _ => 2,
                             },
                         ),
-                        RowDef::Text(prefs::tr("Nama panggilan"), s.greet_name.as_str().to_string(), user_name(), 0),
-                        RowDef::Text(prefs::tr("Teks sapaan"), s.greet_text.as_str().to_string(), auto, 1),
+                        RowDef::Text(
+                            prefs::tr("Nama panggilan"),
+                            s.greet_name.as_str().to_string(),
+                            user_name(),
+                            0,
+                        ),
+                        RowDef::Text(
+                            prefs::tr("Teks sapaan"),
+                            s.greet_text.as_str().to_string(),
+                            auto,
+                            1,
+                        ),
                     ]
-                },
-            ), (
+                }),
+                (
                 Some(prefs::tr("Lirik")),
                 vec![
-                    RowDef::Toggle(prefs::tr("Tampilkan lirik di Visor"), s.lyrics_compact, Action::LyricsCompact),
-                    RowDef::Toggle(prefs::tr("Cari lirik online (LRCLIB)"), s.lyrics_online, Action::LyricsOnline),
-                    RowDef::Pick(prefs::tr("Folder lirik (.lrc)"), prefs::tr("Buka").to_string(), Action::LyricsDir),
+                        RowDef::Toggle(
+                            prefs::tr("Tampilkan lirik di Visor"),
+                            s.lyrics_compact,
+                            Action::LyricsCompact,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Cari lirik online (LRCLIB)"),
+                            s.lyrics_online,
+                            Action::LyricsOnline,
+                        ),
+                        RowDef::Pick(
+                            prefs::tr("Folder lirik (.lrc)"),
+                            prefs::tr("Buka").to_string(),
+                            Action::LyricsDir,
+                        ),
                 ],
-            ), (
+                ),
+                (
                 Some(prefs::tr("Aktivitas")),
                 vec![
-                    RowDef::Toggle(prefs::tr("Tampilkan unduhan (Store, Steam, peramban)"), s.notch_downloads, Action::NotchDownloads),
-                    RowDef::Toggle(prefs::tr("Kirim ke HP lewat QR (Wi-Fi yang sama)"), s.notch_send, Action::NotchSend),
+                        RowDef::Toggle(
+                            prefs::tr("Tampilkan unduhan (Store, Steam, peramban)"),
+                            s.notch_downloads,
+                            Action::NotchDownloads,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Kirim ke HP lewat QR (Wi-Fi yang sama)"),
+                            s.notch_send,
+                            Action::NotchSend,
+                        ),
+                    ],
+                ),
                 ],
-            )],
             3 => {
                 let cur = if s.menubar_material {
                     3
@@ -798,20 +1586,64 @@ impl Win {
                         nacre_core::settings::BarStyle::Dark => 2,
                     }
                 };
-                vec![(
+                vec![
+                    (
                     None,
                     vec![
-                        RowDef::Toggle(prefs::tr("Aktifkan Rail"), s.menubar, Action::MenuBarOn),
-                        RowDef::Seg(prefs::tr("Perilaku"), behaviors(Action::MenuBarBehavior), beh_idx(s.menubar_behavior)),
+                            RowDef::Toggle(
+                                prefs::tr("Aktifkan Rail"),
+                                s.menubar,
+                                Action::MenuBarOn,
+                            ),
+                            RowDef::Seg(
+                                prefs::tr("Monitor Rail dan Visor"),
+                                vec![
+                                    (
+                                        prefs::tr("Monitor utama"),
+                                        Action::MonitorScope(
+                                            nacre_core::settings::MonitorScope::Primary,
+                                        ),
+                                    ),
+                                    (
+                                        prefs::tr("Monitor terpilih"),
+                                        Action::MonitorScope(
+                                            nacre_core::settings::MonitorScope::Selected,
+                                        ),
+                                    ),
+                                ],
+                                match s.monitor_scope {
+                                    nacre_core::settings::MonitorScope::Primary => 0,
+                                    nacre_core::settings::MonitorScope::Selected => 1,
+                                },
+                            ),
+                            RowDef::Pick(
+                                prefs::tr("Layar terpilih"),
+                                monitor_label(),
+                                Action::MonitorNext,
+                            ),
+                            RowDef::Seg(
+                                prefs::tr("Perilaku"),
+                                behaviors(Action::MenuBarBehavior),
+                                beh_idx(s.menubar_behavior),
+                            ),
                         RowDef::Seg(
                             prefs::tr("Latar Rail"),
-                            vec![(prefs::tr("Transparan"), Action::BarStyle(0)), (prefs::tr("Terang"), Action::BarStyle(1)), (prefs::tr("Gelap"), Action::BarStyle(2)), (prefs::tr("Material"), Action::BarStyle(3))],
+                                vec![
+                                    (prefs::tr("Transparan"), Action::BarStyle(0)),
+                                    (prefs::tr("Terang"), Action::BarStyle(1)),
+                                    (prefs::tr("Gelap"), Action::BarStyle(2)),
+                                    (prefs::tr("Material"), Action::BarStyle(3)),
+                                ],
                             cur,
                         ),
                         RowDef::Toggle(prefs::tr("Jam 24 jam"), s.clock_24h, Action::Clock24),
                         RowDef::Seg(
                             prefs::tr("Persentase baterai"),
-                            vec![(prefs::tr("Di dalam"), Action::BatteryPct(1)), (prefs::tr("Di luar"), Action::BatteryPct(2)), (prefs::tr("Sembunyi"), Action::BatteryPct(0))],
+                                vec![
+                                    (prefs::tr("Di dalam"), Action::BatteryPct(1)),
+                                    (prefs::tr("Di luar"), Action::BatteryPct(2)),
+                                    (prefs::tr("Sembunyi"), Action::BatteryPct(0)),
+                                ],
                             match s.battery_pct {
                                 1 => 0,
                                 2 => 1,
@@ -819,21 +1651,29 @@ impl Win {
                             },
                         ),
                     ],
-                ), (
-                    Some(prefs::tr("Logo Rail")),
-                    {
+                    ),
+                    (Some(prefs::tr("Logo Rail")), {
                         let custom = crate::menulogo::path().is_some();
                         let mut rows = vec![RowDef::Pick(
                             prefs::tr("Logo Rail"),
-                            prefs::tr(if custom { "Gambar sendiri" } else { "Lingkaran bawaan" }).to_string(),
+                            prefs::tr(if custom {
+                                "Gambar sendiri"
+                            } else {
+                                "Lingkaran bawaan"
+                            })
+                            .to_string(),
                             Action::MenuLogoPick,
                         )];
                         if custom {
-                            rows.push(RowDef::Pick(prefs::tr("Logo kustom"), prefs::tr("Kembalikan bawaan").to_string(), Action::MenuLogoReset));
+                            rows.push(RowDef::Pick(
+                                prefs::tr("Logo kustom"),
+                                prefs::tr("Kembalikan bawaan").to_string(),
+                                Action::MenuLogoReset,
+                            ));
                         }
                         rows
-                    },
-                )]
+                    }),
+                ]
             }
             4 => {
                 use nacre_core::settings::IconStyle;
@@ -843,23 +1683,55 @@ impl Win {
                     Theme::Dark => 2,
                 };
                 let mat_idx = |m: Material| Material::ALL.iter().position(|x| *x == m).unwrap_or(0);
-                let mat_opts = |dock: bool| vec![(prefs::tr("Blur"), Action::Material(dock, Material::Blur)), (prefs::tr("Crystal"), Action::Material(dock, Material::Glass)), (prefs::tr("Hitam buram"), Action::Material(dock, Material::Black))];
+                let mat_opts = |dock: bool| {
+                    vec![
+                        (prefs::tr("Blur"), Action::Material(dock, Material::Blur)),
+                        (
+                            prefs::tr("Crystal"),
+                            Action::Material(dock, Material::Glass),
+                        ),
+                        (
+                            prefs::tr("Hitam buram"),
+                            Action::Material(dock, Material::Black),
+                        ),
+                    ]
+                };
                 let ist = match s.icon_style {
                     IconStyle::Default => 0,
                     IconStyle::Dark => 1,
                     IconStyle::Clear => 2,
                     IconStyle::Tinted => 3,
                 };
-                let accent_idx = if s.accent == nacre_core::settings::ACCENT_MULTI { 0 } else { s.accent as usize + 1 };
+                let accent_idx = if s.accent == nacre_core::settings::ACCENT_MULTI {
+                    0
+                } else {
+                    s.accent as usize + 1
+                };
                 let mut theme = vec![
                     RowDef::Swatches(prefs::tr("Warna"), accent_idx),
                     RowDef::Thumbs(
                         prefs::tr("Gaya ikon & widget"),
                         vec![
-                            (prefs::tr("Bawaan"), Thumb::Icon(IconStyle::Default), Action::IconStyle(0)),
-                            (prefs::tr("Gelap"), Thumb::Icon(IconStyle::Dark), Action::IconStyle(1)),
-                            (prefs::tr("Bening"), Thumb::Icon(IconStyle::Clear), Action::IconStyle(2)),
-                            (prefs::tr("Berwarna"), Thumb::Icon(IconStyle::Tinted), Action::IconStyle(3)),
+                            (
+                                prefs::tr("Bawaan"),
+                                Thumb::Icon(IconStyle::Default),
+                                Action::IconStyle(0),
+                            ),
+                            (
+                                prefs::tr("Gelap"),
+                                Thumb::Icon(IconStyle::Dark),
+                                Action::IconStyle(1),
+                            ),
+                            (
+                                prefs::tr("Bening"),
+                                Thumb::Icon(IconStyle::Clear),
+                                Action::IconStyle(2),
+                            ),
+                            (
+                                prefs::tr("Berwarna"),
+                                Thumb::Icon(IconStyle::Tinted),
+                                Action::IconStyle(3),
+                            ),
                         ],
                         ist,
                     ),
@@ -870,16 +1742,33 @@ impl Win {
                         2 => 1,
                         _ => 2,
                     };
-                    theme.push(RowDef::Radios(vec![(prefs::tr("Terang"), Action::IconVariant(1)), (prefs::tr("Gelap"), Action::IconVariant(2)), (prefs::tr("Otomatis"), Action::IconVariant(0))], v));
+                    theme.push(RowDef::Radios(
+                        vec![
+                            (prefs::tr("Terang"), Action::IconVariant(1)),
+                            (prefs::tr("Gelap"), Action::IconVariant(2)),
+                            (prefs::tr("Otomatis"), Action::IconVariant(0)),
+                        ],
+                        v,
+                    ));
                 }
                 if s.icon_style == IconStyle::Tinted {
                     theme.push(RowDef::Seg(
                         prefs::tr("Warna tint"),
-                        vec![(prefs::tr("Biru"), Action::IconTint(0)), (prefs::tr("Ungu"), Action::IconTint(1)), (prefs::tr("Merah Muda"), Action::IconTint(2)), (prefs::tr("Oranye"), Action::IconTint(3)), (prefs::tr("Hijau"), Action::IconTint(4))],
+                        vec![
+                            (prefs::tr("Biru"), Action::IconTint(0)),
+                            (prefs::tr("Ungu"), Action::IconTint(1)),
+                            (prefs::tr("Merah Muda"), Action::IconTint(2)),
+                            (prefs::tr("Oranye"), Action::IconTint(3)),
+                            (prefs::tr("Hijau"), Action::IconTint(4)),
+                        ],
                         s.icon_tint as usize,
                     ));
                 }
-                theme.push(RowDef::Toggle(prefs::tr("Paket ikon (folder iconpack)"), s.icon_pack, Action::IconPack));
+                theme.push(RowDef::Toggle(
+                    prefs::tr("Paket ikon (folder iconpack)"),
+                    s.icon_pack,
+                    Action::IconPack,
+                ));
                 let scale_idx = match s.ui_scale {
                     0..=112 => 0,
                     113..=137 => 1,
@@ -890,7 +1779,11 @@ impl Win {
                         None,
                         vec![RowDef::Seg(
                             prefs::tr("Skala Deck, Visor, Rail & Quick Panel"),
-                            vec![("100%", Action::UiScale(100)), ("125%", Action::UiScale(125)), ("150%", Action::UiScale(150))],
+                            vec![
+                                ("100%", Action::UiScale(100)),
+                                ("125%", Action::UiScale(125)),
+                                ("150%", Action::UiScale(150)),
+                            ],
                             scale_idx,
                         )],
                     ),
@@ -899,9 +1792,21 @@ impl Win {
                         vec![RowDef::Thumbs(
                             prefs::tr("Tampilan"),
                             vec![
-                                (prefs::tr("Otomatis"), Thumb::Appear(0), Action::Theme(Theme::Auto)),
-                                (prefs::tr("Terang"), Thumb::Appear(1), Action::Theme(Theme::Light)),
-                                (prefs::tr("Gelap"), Thumb::Appear(2), Action::Theme(Theme::Dark)),
+                                (
+                                    prefs::tr("Otomatis"),
+                                    Thumb::Appear(0),
+                                    Action::Theme(Theme::Auto),
+                                ),
+                                (
+                                    prefs::tr("Terang"),
+                                    Thumb::Appear(1),
+                                    Action::Theme(Theme::Light),
+                                ),
+                                (
+                                    prefs::tr("Gelap"),
+                                    Thumb::Appear(2),
+                                    Action::Theme(Theme::Dark),
+                                ),
                             ],
                             theme_idx,
                         )],
@@ -910,11 +1815,23 @@ impl Win {
                     (
                         Some(prefs::tr("Kaca")),
                         vec![
-                            RowDef::Seg(prefs::tr("Material"), mat_opts(true), mat_idx(s.dock_material)),
-                            RowDef::Seg(prefs::tr("Material Visor"), mat_opts(false), mat_idx(s.notch_material)),
+                            RowDef::Seg(
+                                prefs::tr("Material"),
+                                mat_opts(true),
+                                mat_idx(s.dock_material),
+                            ),
+                            RowDef::Seg(
+                                prefs::tr("Material Visor"),
+                                mat_opts(false),
+                                mat_idx(s.notch_material),
+                            ),
                             RowDef::Slider(prefs::tr("Tingkat blur"), s.blur, 0),
                             RowDef::Slider(prefs::tr("Transparansi"), s.transparency, 1),
-                            RowDef::Toggle(prefs::tr("Refraksi tepi kaca (Deck)"), s.refraction, Action::Refraction),
+                            RowDef::Toggle(
+                                prefs::tr("Refraksi tepi kaca (Deck)"),
+                                s.refraction,
+                                Action::Refraction,
+                            ),
                         ],
                     ),
                 ]
@@ -924,19 +1841,46 @@ impl Win {
                     None,
                     vec![
                         RowDef::Toggle(prefs::tr("Aktifkan Scene"), s.stage, Action::StageOn),
-                        RowDef::Toggle(prefs::tr("Ganti Alt+Tab dengan pengalih ARCHYT"), s.switcher, Action::SwitcherOn),
-                        RowDef::Toggle(prefs::tr("Klik wallpaper menyimpan semua jendela"), s.stage_desktop_click, Action::StageFlag(1)),
-                        RowDef::Toggle(prefs::tr("Judul jendela saat hover"), s.stage_titles, Action::StageFlag(3)),
-                        RowDef::Toggle(prefs::tr("Jeda media app di latar"), s.stage_media, Action::StageFlag(2)),
+                        RowDef::Toggle(
+                            prefs::tr("Ganti Alt+Tab dengan pengalih ARCHYT"),
+                            s.switcher,
+                            Action::SwitcherOn,
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Klik wallpaper menyimpan semua jendela"),
+                            s.stage_desktop_click,
+                            Action::StageFlag(1),
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Judul jendela saat hover"),
+                            s.stage_titles,
+                            Action::StageFlag(3),
+                        ),
+                        RowDef::Toggle(
+                            prefs::tr("Jeda media app di latar"),
+                            s.stage_media,
+                            Action::StageFlag(2),
+                        ),
                     ],
                 ),
                 (
                     Some(prefs::tr("Daftar jendela")),
                     vec![
-                        RowDef::Seg(prefs::tr("Posisi daftar jendela"), vec![(prefs::tr("Kiri"), Action::StageRight(false)), (prefs::tr("Kanan"), Action::StageRight(true))], if s.stage_right { 1 } else { 0 }),
+                        RowDef::Seg(
+                            prefs::tr("Posisi daftar jendela"),
+                            vec![
+                                (prefs::tr("Kiri"), Action::StageRight(false)),
+                                (prefs::tr("Kanan"), Action::StageRight(true)),
+                            ],
+                            if s.stage_right { 1 } else { 0 },
+                        ),
                         RowDef::Seg(
                             prefs::tr("Ikon desktop"),
-                            vec![(prefs::tr("Sembunyi"), Action::StageIcons(0)), (prefs::tr("Otomatis"), Action::StageIcons(1)), (prefs::tr("Tampil"), Action::StageIcons(2))],
+                            vec![
+                                (prefs::tr("Sembunyi"), Action::StageIcons(0)),
+                                (prefs::tr("Otomatis"), Action::StageIcons(1)),
+                                (prefs::tr("Tampil"), Action::StageIcons(2)),
+                            ],
                             s.stage_icons as usize,
                         ),
                         RowDef::Slider(prefs::tr("Ukuran kartu"), s.stage_size, 8),
@@ -948,34 +1892,89 @@ impl Win {
             ],
             6 => {
                 let names = ["Kiri atas", "Kanan atas", "Kiri bawah", "Kanan bawah"];
-                vec![(None, names.iter().enumerate().map(|(i, nm)| RowDef::Pick(prefs::tr(nm), prefs::tr(hot_label(s.hot[i])).to_string(), Action::HotCycle(i))).collect())]
+                vec![(
+                    None,
+                    names
+                        .iter()
+                        .enumerate()
+                        .map(|(i, nm)| {
+                            RowDef::Pick(
+                                prefs::tr(nm),
+                                prefs::tr(hot_label(s.hot[i])).to_string(),
+                                Action::HotCycle(i),
+                            )
+                        })
+                        .collect(),
+                )]
             }
             8 => vec![(
                 None,
                 vec![
-                    RowDef::Seg(prefs::tr("Material widget"), vec![(prefs::tr("Original"), Action::WidgetStyle(0)), (prefs::tr("Crystal"), Action::WidgetStyle(1))], s.widget_style.min(1) as usize),
-                    RowDef::Pick(prefs::tr("Widget desktop"), prefs::tr("Tambah widget").to_string(), Action::WidgetGallery),
+                    RowDef::Seg(
+                        prefs::tr("Material widget"),
+                        vec![
+                            (prefs::tr("Original"), Action::WidgetStyle(0)),
+                            (prefs::tr("Crystal"), Action::WidgetStyle(1)),
+                        ],
+                        s.widget_style.min(1) as usize,
+                    ),
+                    RowDef::Pick(
+                        prefs::tr("Widget desktop"),
+                        prefs::tr("Tambah widget").to_string(),
+                        Action::WidgetGallery,
+                    ),
                 ],
             )],
             9 => {
-                let mut diagnosis = crate::recovery::summary_lines().into_iter().map(RowDef::Note).collect::<Vec<_>>();
-                diagnosis.push(RowDef::Pick(prefs::tr("Salin diagnosis"), prefs::tr("Salin").to_string(), Action::RecoveryCopy));
-                diagnosis.push(RowDef::Pick(prefs::tr("Folder data ARCHYT"), prefs::tr("Buka folder").to_string(), Action::RecoveryOpenFolder));
+                let mut diagnosis = crate::recovery::summary_lines()
+                    .into_iter()
+                    .map(RowDef::Note)
+                    .collect::<Vec<_>>();
+                diagnosis.push(RowDef::Pick(
+                    prefs::tr("Salin diagnosis"),
+                    prefs::tr("Salin").to_string(),
+                    Action::RecoveryCopy,
+                ));
+                diagnosis.push(RowDef::Pick(
+                    prefs::tr("Folder data ARCHYT"),
+                    prefs::tr("Buka folder").to_string(),
+                    Action::RecoveryOpenFolder,
+                ));
                 diagnosis.extend(crate::recovery::log_tail().into_iter().map(RowDef::Note));
                 vec![
                     (
                         Some(prefs::tr("Pemulihan")),
                         vec![
-                            RowDef::Pick(prefs::tr("Pulihkan jendela dan taskbar"), prefs::tr("Pulihkan").to_string(), Action::RecoveryRestore),
-                            RowDef::Pick(prefs::tr("Reset layout"), prefs::tr("Reset").to_string(), Action::RecoveryReset),
-                            RowDef::Note(prefs::tr("Backup dibuat sebelum file layout direset.").to_string()),
-                            RowDef::Note(prefs::tr("Mulai ulang ARCHYT untuk menerapkan perubahan layout.").to_string()),
+                            RowDef::Pick(
+                                prefs::tr("Pulihkan jendela dan taskbar"),
+                                prefs::tr("Pulihkan").to_string(),
+                                Action::RecoveryRestore,
+                            ),
+                            RowDef::Pick(
+                                prefs::tr("Reset layout"),
+                                prefs::tr("Reset").to_string(),
+                                Action::RecoveryReset,
+                            ),
+                            RowDef::Note(
+                                prefs::tr("Backup dibuat sebelum file layout direset.").to_string(),
+                            ),
+                            RowDef::Note(
+                                prefs::tr("Mulai ulang ARCHYT untuk menerapkan perubahan layout.")
+                                    .to_string(),
+                            ),
                         ],
                     ),
                     (Some(prefs::tr("Diagnosis")), diagnosis),
                 ]
             }
-            _ => vec![(None, vec![RowDef::Toggle(prefs::tr("Riwayat Papan Klip di Quick Search"), s.clipboard_history, Action::ClipHistory)])],
+            _ => vec![(
+                None,
+                vec![RowDef::Toggle(
+                    prefs::tr("Riwayat Papan Klip di Quick Search"),
+                    s.clipboard_history,
+                    Action::ClipHistory,
+                )],
+            )],
         }
     }
 
@@ -989,30 +1988,96 @@ impl Win {
         let look = prefs::look(Role::Themed);
         let c = &content;
 
-        for (i, rgb) in [[255u8, 95, 87], [254, 188, 46], [40, 200, 64]].iter().enumerate() {
+        for (i, rgb) in [[255u8, 95, 87], [254, 188, 46], [40, 200, 64]]
+            .iter()
+            .enumerate()
+        {
             let (cx, cy) = ((26.0 + i as f32 * 20.0) * d, 27.0 * d);
-            self.rect(c, cx - 6.0 * d, cy - 6.0 * d, 12.0 * d, 12.0 * d, 6.0 * d, col(*rgb, 255));
+            self.rect(
+                c,
+                cx - 6.0 * d,
+                cy - 6.0 * d,
+                12.0 * d,
+                12.0 * d,
+                6.0 * d,
+                col(*rgb, 255),
+            );
         }
         self.region_fixed(18.0 * d, 17.0 * d, 20.0 * d, 20.0 * d, Action::Close);
 
         let (fx, fy, fw, fh) = (16.0 * d, 48.0 * d, (SIDEBAR_W - 32.0) * d, 30.0 * d);
-        self.rect(c, fx, fy, fw, fh, 9.0 * d, col(look.fg, if self.search_focus { 36 } else { 22 }));
+        self.rect(
+            c,
+            fx,
+            fy,
+            fw,
+            fh,
+            9.0 * d,
+            col(look.fg, if self.search_focus { 36 } else { 22 }),
+        );
         self.glyph_icon(c, "\u{E721}", fx + 15.0 * d, fy + fh / 2.0, 11.0, look.fg);
         let (shown, op) = if self.search.is_empty() && !self.search_focus {
             (prefs::tr("Cari").to_string(), 0.45)
         } else {
-            (format!("{}{}", self.search, if self.search_focus { "|" } else { "" }), 0.95)
+            (
+                format!(
+                    "{}{}",
+                    self.search,
+                    if self.search_focus { "|" } else { "" }
+                ),
+                0.95,
+            )
         };
-        self.text(c, &shown, fx + 29.0 * d, fy + (fh - 17.0 * d) / 2.0, 13.0, 400, look.fg, op, 0);
+        self.text(
+            c,
+            &shown,
+            fx + 29.0 * d,
+            fy + (fh - 17.0 * d) / 2.0,
+            13.0,
+            400,
+            look.fg,
+            op,
+            0,
+        );
         self.region_fixed(fx, fy, fw, fh, Action::Search);
 
         let (px0, py0, av) = (20.0 * d, 90.0 * d, 38.0 * d);
         self.rect(c, px0, py0, av, av, av / 2.0, crate::prefs::accent_c(255));
         let user = user_name();
         let initial: String = user.chars().take(1).collect::<String>().to_uppercase();
-        self.text(c, &initial, px0 + av / 2.0, py0 + (av - 20.0 * d) / 2.0, 15.0, 600, [255, 255, 255], 1.0, 1);
-        self.text(c, &user, px0 + av + 10.0 * d, py0 + 2.0 * d, 13.5, 600, look.fg, 0.95, 0);
-        self.text(c, prefs::tr("Akun Windows"), px0 + av + 10.0 * d, py0 + 20.0 * d, 11.0, 400, look.fg, 0.6, 0);
+        self.text(
+            c,
+            &initial,
+            px0 + av / 2.0,
+            py0 + (av - 20.0 * d) / 2.0,
+            15.0,
+            600,
+            [255, 255, 255],
+            1.0,
+            1,
+        );
+        self.text(
+            c,
+            &user,
+            px0 + av + 10.0 * d,
+            py0 + 2.0 * d,
+            13.5,
+            600,
+            look.fg,
+            0.95,
+            0,
+        );
+        self.text(
+            c,
+            prefs::tr("Akun Windows"),
+            px0 + av + 10.0 * d,
+            py0 + 20.0 * d,
+            11.0,
+            400,
+            look.fg,
+            0.6,
+            0,
+        );
 
         let pages: [(&'static str, &'static str, [u8; 3], u8); 10] = [
             (prefs::tr("Umum"), "\u{E713}", [142, 142, 147], 0),
@@ -1029,14 +2094,28 @@ impl Win {
         let mut sy = 140.0 * d;
         self.side.clear();
         let (view_top, view_bot) = (134.0 * d, (H - 96.0) * d);
-        let side_body = match (self.comp.CreateContainerVisual(), self.comp.CreateContainerVisual()) {
+        let side_body = match (
+            self.comp.CreateContainerVisual(),
+            self.comp.CreateContainerVisual(),
+        ) {
             (Ok(v), Ok(b)) => {
-                let _ = v.SetOffset(Vector3 { X: 0.0, Y: view_top, Z: 0.0 });
-                let _ = v.SetSize(Vector2 { X: SIDEBAR_W * d, Y: view_bot - view_top });
+                let _ = v.SetOffset(Vector3 {
+                    X: 0.0,
+                    Y: view_top,
+                    Z: 0.0,
+                });
+                let _ = v.SetSize(Vector2 {
+                    X: SIDEBAR_W * d,
+                    Y: view_bot - view_top,
+                });
                 if let Ok(clip) = self.comp.CreateInsetClip() {
                     let _ = v.SetClip(&clip);
                 }
-                let _ = b.SetOffset(Vector3 { X: 0.0, Y: -view_top - self.side_scroll, Z: 0.0 });
+                let _ = b.SetOffset(Vector3 {
+                    X: 0.0,
+                    Y: -view_top - self.side_scroll,
+                    Z: 0.0,
+                });
                 let _ = c.Children().and_then(|k| k.InsertAtTop(&v));
                 let _ = v.Children().and_then(|k| k.InsertAtTop(&b));
                 b
@@ -1050,20 +2129,55 @@ impl Win {
             }
             let sel = idx == self.tab;
             let (rx, rw, rh) = (16.0 * d, (SIDEBAR_W - 32.0) * d, 36.0 * d);
-            let Ok(ic) = self.comp.CreateContainerVisual() else { continue };
+            let Ok(ic) = self.comp.CreateContainerVisual() else {
+                continue;
+            };
             let _ = parent.Children().and_then(|k| k.InsertAtTop(&ic));
             if self.side_hover == Some(idx) {
-                let _ = ic.SetCenterPoint(Vector3 { X: rx + rw / 2.0, Y: sy + rh / 2.0, Z: 0.0 });
-                let _ = ic.SetScale(Vector3 { X: crate::motion::HOVER_ROW, Y: crate::motion::HOVER_ROW, Z: 1.0 });
+                let _ = ic.SetCenterPoint(Vector3 {
+                    X: rx + rw / 2.0,
+                    Y: sy + rh / 2.0,
+                    Z: 0.0,
+                });
+                let _ = ic.SetScale(Vector3 {
+                    X: crate::motion::HOVER_ROW,
+                    Y: crate::motion::HOVER_ROW,
+                    Z: 1.0,
+                });
             }
             self.side.push((idx, (rx, sy, rw, rh), ic.clone()));
             let c = &ic;
             if sel {
                 self.rect(c, rx, sy, rw, rh, 10.0 * d, crate::prefs::accent_c(235));
             }
-            self.rect(c, rx + 8.0 * d, sy + 6.0 * d, 24.0 * d, 24.0 * d, 7.0 * d, col(color, 255));
-            self.glyph_icon(c, glyph, rx + 20.0 * d, sy + 18.0 * d, 13.0, [255, 255, 255]);
-            self.text(c, name, rx + 42.0 * d, sy + (rh - 17.0 * d) / 2.0, 13.5, if sel { 600 } else { 400 }, if sel { [255, 255, 255] } else { look.fg }, 1.0, 0);
+            self.rect(
+                c,
+                rx + 8.0 * d,
+                sy + 6.0 * d,
+                24.0 * d,
+                24.0 * d,
+                7.0 * d,
+                col(color, 255),
+            );
+            self.glyph_icon(
+                c,
+                glyph,
+                rx + 20.0 * d,
+                sy + 18.0 * d,
+                13.0,
+                [255, 255, 255],
+            );
+            self.text(
+                c,
+                name,
+                rx + 42.0 * d,
+                sy + (rh - 17.0 * d) / 2.0,
+                13.5,
+                if sel { 600 } else { 400 },
+                if sel { [255, 255, 255] } else { look.fg },
+                1.0,
+                0,
+            );
             let vis_top = (sy - self.side_scroll).max(view_top);
             let vis_bot = (sy - self.side_scroll + rh).min(view_bot);
             if vis_bot > vis_top {
@@ -1082,38 +2196,121 @@ impl Win {
             let content = view_bot - view_top + side_max;
             let th = (track_h * (view_bot - view_top) / content).max(28.0 * d);
             let ty = track_top + (track_h - th) * (self.side_scroll / side_max);
-            let bw = if self.side_drag.is_some() { 7.0 * d } else { 5.0 * d };
+            let bw = if self.side_drag.is_some() {
+                7.0 * d
+            } else {
+                5.0 * d
+            };
             let bx = (SIDEBAR_W - SIDE_INSET - 5.0) * d - bw;
-            self.rect(c, bx, ty, bw, th, bw / 2.0, col(look.fg, if self.side_drag.is_some() { 110 } else { 70 }));
+            self.rect(
+                c,
+                bx,
+                ty,
+                bw,
+                th,
+                bw / 2.0,
+                col(look.fg, if self.side_drag.is_some() { 110 } else { 70 }),
+            );
             self.side_bar = Some(((bx - 6.0 * d, track_top, bw + 12.0 * d, track_h), th));
         }
         let (kx, kw) = (20.0 * d, (SIDEBAR_W - 40.0) * d);
         let ky = (H - 84.0) * d;
-        self.text(c, prefs::tr("Dibuat oleh kreativa.dev"), kx + kw / 2.0, ky, 11.0, 500, look.fg, 0.55, 1);
+        self.text(
+            c,
+            prefs::tr("Dibuat oleh kreativa.dev"),
+            kx + kw / 2.0,
+            ky,
+            11.0,
+            500,
+            look.fg,
+            0.55,
+            1,
+        );
         let (kby, kbh) = (ky + 22.0 * d, 32.0 * d);
         self.rect(c, kx, kby, kw, kbh, kbh / 2.0, col([255, 159, 10], 255));
-        self.text(c, prefs::tr("Belikan aku kopi"), kx + kw / 2.0, kby + (kbh - 17.0 * d) / 2.0, 13.0, 600, [255, 255, 255], 1.0, 1);
+        self.text(
+            c,
+            prefs::tr("Belikan aku kopi"),
+            kx + kw / 2.0,
+            kby + (kbh - 17.0 * d) / 2.0,
+            13.0,
+            600,
+            [255, 255, 255],
+            1.0,
+            1,
+        );
         self.region_fixed(kx, kby, kw, kbh, Action::Donate);
 
         let (bx, by, bw, bh) = (CONTENT_X * d, 11.0 * d, 64.0 * d, 28.0 * d);
         self.rect(c, bx, by, bw, bh, 14.0 * d, col(look.fg, 24));
         let (can_back, can_fwd) = (self.hpos > 0, self.hpos + 1 < self.history.len());
-        let dim = |on: bool| if on { look.fg } else if look.dark { [110, 110, 116] } else { [170, 170, 176] };
-        self.glyph_icon(c, "\u{E76B}", bx + bw * 0.27, by + bh / 2.0, 11.0, dim(can_back));
-        self.glyph_icon(c, "\u{E76C}", bx + bw * 0.73, by + bh / 2.0, 11.0, dim(can_fwd));
-        self.rect(c, bx + bw / 2.0, by + 7.0 * d, 1.0, bh - 14.0 * d, 0.0, col(look.fg, 34));
+        let dim = |on: bool| {
+            if on {
+                look.fg
+            } else if look.dark {
+                [110, 110, 116]
+            } else {
+                [170, 170, 176]
+            }
+        };
+        self.glyph_icon(
+            c,
+            "\u{E76B}",
+            bx + bw * 0.27,
+            by + bh / 2.0,
+            11.0,
+            dim(can_back),
+        );
+        self.glyph_icon(
+            c,
+            "\u{E76C}",
+            bx + bw * 0.73,
+            by + bh / 2.0,
+            11.0,
+            dim(can_fwd),
+        );
+        self.rect(
+            c,
+            bx + bw / 2.0,
+            by + 7.0 * d,
+            1.0,
+            bh - 14.0 * d,
+            0.0,
+            col(look.fg, 34),
+        );
         self.region_fixed(bx, by, bw / 2.0, bh, Action::Back);
         self.region_fixed(bx + bw / 2.0, by, bw / 2.0, bh, Action::Forward);
-        let title = pages.iter().find(|p| p.3 == self.tab).map(|p| p.0).unwrap_or("");
-        self.text(c, title, bx + bw + 12.0 * d, by + (bh - 19.0 * d) / 2.0, 15.0, 700, look.fg, 1.0, 0);
+        let title = pages
+            .iter()
+            .find(|p| p.3 == self.tab)
+            .map(|p| p.0)
+            .unwrap_or("");
+        self.text(
+            c,
+            title,
+            bx + bw + 12.0 * d,
+            by + (bh - 19.0 * d) / 2.0,
+            15.0,
+            700,
+            look.fg,
+            1.0,
+            0,
+        );
 
-        let view = match (self.comp.CreateContainerVisual(), self.comp.CreateContainerVisual()) {
+        let view = match (
+            self.comp.CreateContainerVisual(),
+            self.comp.CreateContainerVisual(),
+        ) {
             (Ok(v), Ok(b)) => Some((v, b)),
             _ => None,
         };
         let Some((viewport, body)) = view else { return };
         let (vt, vh) = (VIEW_TOP * d, (H - VIEW_TOP - 10.0) * d);
-        let _ = viewport.SetOffset(Vector3 { X: 0.0, Y: vt, Z: 0.0 });
+        let _ = viewport.SetOffset(Vector3 {
+            X: 0.0,
+            Y: vt,
+            Z: 0.0,
+        });
         let _ = viewport.SetSize(Vector2 { X: W * d, Y: vh });
         if let Ok(clip) = self.comp.CreateInsetClip() {
             let _ = clip.SetLeftInset(0.0);
@@ -1122,7 +2319,11 @@ impl Win {
             let _ = clip.SetBottomInset(0.0);
             let _ = viewport.SetClip(&clip);
         }
-        let _ = body.SetOffset(Vector3 { X: 0.0, Y: -self.scroll, Z: 0.0 });
+        let _ = body.SetOffset(Vector3 {
+            X: 0.0,
+            Y: -self.scroll,
+            Z: 0.0,
+        });
         let _ = c.Children().and_then(|k| k.InsertAtTop(&viewport));
         let _ = viewport.Children().and_then(|k| k.InsertAtTop(&body));
 
@@ -1131,7 +2332,16 @@ impl Win {
         let groups = self.page(self.tab);
         for (header, rows) in groups {
             if let Some(h) = header {
-                self.text_abs(&body, h, CONTENT_X * d + 8.0 * d, y + 2.0 * d, 12.0, 600, look.fg, 0.55);
+                self.text_abs(
+                    &body,
+                    h,
+                    CONTENT_X * d + 8.0 * d,
+                    y + 2.0 * d,
+                    12.0,
+                    600,
+                    look.fg,
+                    0.55,
+                );
                 y += 24.0 * d;
             }
             let used = self.card_in(&body, y, &rows, &look, vt);
@@ -1141,7 +2351,11 @@ impl Win {
         let max_scroll = (self.content_h - vh).max(0.0);
         if self.scroll > max_scroll {
             self.scroll = max_scroll;
-            let _ = body.SetOffset(Vector3 { X: 0.0, Y: -self.scroll, Z: 0.0 });
+            let _ = body.SetOffset(Vector3 {
+                X: 0.0,
+                Y: -self.scroll,
+                Z: 0.0,
+            });
         }
         self.size = (W * d, H * d);
         let (x, yy, ww, hh) = self.popup.rect;
@@ -1155,7 +2369,12 @@ impl Win {
     fn frame(&mut self) {
         let d = self.dpi;
         let (w, h) = ((W * d) as i32, (H * d) as i32);
-        let (hx, hy, hw, hh) = (SIDE_INSET * d, SIDE_INSET * d, (SIDEBAR_W - 2.0 * SIDE_INSET) * d, (H - 2.0 * SIDE_INSET) * d);
+        let (hx, hy, hw, hh) = (
+            SIDE_INSET * d,
+            SIDE_INSET * d,
+            (SIDEBAR_W - 2.0 * SIDE_INSET) * d,
+            (H - 2.0 * SIDE_INSET) * d,
+        );
         let _ = self.popup.panel.set_rect(hx, hy, hw, hh);
         let _ = self.popup.panel.set_radius(SIDE_RADIUS * d);
         let dark = prefs::look(Role::Themed).dark;
@@ -1176,7 +2395,10 @@ impl Win {
                 }
             };
             v.SetBrush(&br)?;
-            v.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
+            v.SetSize(Vector2 {
+                X: w as f32,
+                Y: h as f32,
+            })?;
             Ok(v)
         };
         match go() {
@@ -1189,11 +2411,28 @@ impl Win {
     }
 
     #[allow(clippy::too_many_arguments)]
-    fn text_abs(&mut self, parent: &ContainerVisual, s: &str, x: f32, y: f32, size: f32, weight: i32, rgb: [u8; 3], alpha: f32) {
+    fn text_abs(
+        &mut self,
+        parent: &ContainerVisual,
+        s: &str,
+        x: f32,
+        y: f32,
+        size: f32,
+        weight: i32,
+        rgb: [u8; 3],
+        alpha: f32,
+    ) {
         self.text(parent, s, x, y, size, weight, rgb, alpha, 0);
     }
 
-    fn card_in(&mut self, body: &ContainerVisual, y: f32, rows: &[RowDef], look: &nacre_core::settings::Look, vt: f32) -> f32 {
+    fn card_in(
+        &mut self,
+        body: &ContainerVisual,
+        y: f32,
+        rows: &[RowDef],
+        look: &nacre_core::settings::Look,
+        vt: f32,
+    ) -> f32 {
         let before = self.regions.len();
         let used = self.card(body, y, rows, look);
         for r in self.regions[before..].iter_mut() {
@@ -1225,8 +2464,7 @@ impl Win {
     fn slide(&self, id: u8, x: f32, sx: f32, sw: f32, save: bool) {
         let (min, max, _) = Self::spec(id);
         let v = (min + slider::value_at(x, sx, sw, false) * (max - min)).round() as u8;
-        prefs::update_with(save, |s| {
-            match id {
+        prefs::update_with(save, |s| match id {
                 0 => s.blur = v,
                 1 => s.transparency = v,
                 2 => s.dock_round = v,
@@ -1239,7 +2477,6 @@ impl Win {
                 10 => s.stage_count = v,
                 11 => s.stage_speed = v,
                 _ => s.dock_margin = v,
-            }
         });
     }
 }
@@ -1262,7 +2499,11 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 fn with_win<R>(f: impl FnOnce(&mut Win) -> R) -> Option<R> {
-    WIN.with(|s| s.try_borrow_mut().ok().and_then(|mut b| b.as_mut().map(|w| f(w))))
+    WIN.with(|s| {
+        s.try_borrow_mut()
+            .ok()
+            .and_then(|mut b| b.as_mut().map(|w| f(w)))
+    })
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1301,13 +2542,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONDOWN => {
             let (x, y) = xy(lp);
             let grabbed = with_win(|w| {
-                let Some((r, th)) = w.side_bar else { return false };
+                let Some((r, th)) = w.side_bar else {
+                    return false;
+                };
                 if !(x >= r.0 && x < r.0 + r.2 && y >= r.1 && y < r.1 + r.3) {
                     return false;
                 }
                 let max = w.side_view.1;
                 let ty = r.1 + (r.3 - th) * (w.side_scroll / max.max(0.001));
-                let grab = if y >= ty && y < ty + th { y - ty } else { th / 2.0 };
+                let grab = if y >= ty && y < ty + th {
+                    y - ty
+                } else {
+                    th / 2.0
+                };
                 w.side_drag = Some(grab);
                 w.side_scroll = (((y - grab - r.1) / (r.3 - th).max(1.0)) * max).clamp(0.0, max);
                 w.render();
@@ -1343,7 +2590,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             with_win(|w| {
                 if let (Some(grab), Some((r, th))) = (w.side_drag, w.side_bar) {
                     let max = w.side_view.1;
-                    w.side_scroll = (((y - grab - r.1) / (r.3 - th).max(1.0)) * max).clamp(0.0, max);
+                    w.side_scroll =
+                        (((y - grab - r.1) / (r.3 - th).max(1.0)) * max).clamp(0.0, max);
                     w.render();
                     return;
                 }
@@ -1351,10 +2599,24 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     w.slide(id, x, sx, sw, false);
                     return;
                 }
-                let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
+                let mut t = TRACKMOUSEEVENT {
+                    cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32,
+                    dwFlags: TME_LEAVE,
+                    hwndTrack: hwnd,
+                    dwHoverTime: 0,
+                };
                 let _ = TrackMouseEvent(&mut t);
                 let (top, s) = (w.side_view.0, w.side_scroll);
-                let hit = if y < top || y > (H - 96.0) * w.dpi { None } else { w.side.iter().find(|(_, r, _)| x >= r.0 && x < r.0 + r.2 && y + s >= r.1 && y + s < r.1 + r.3).map(|e| e.0) };
+                let hit = if y < top || y > (H - 96.0) * w.dpi {
+                    None
+                } else {
+                    w.side
+                        .iter()
+                        .find(|(_, r, _)| {
+                            x >= r.0 && x < r.0 + r.2 && y + s >= r.1 && y + s < r.1 + r.3
+                        })
+                        .map(|e| e.0)
+                };
                 w.hover_side(hit);
             });
             LRESULT(0)
@@ -1468,7 +2730,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                                 w.commit_edit();
                             }
                             let s = prefs::get();
-                            w.edit_buf = if f == 0 { s.greet_name.as_str().to_string() } else { s.greet_text.as_str().to_string() };
+                            w.edit_buf = if f == 0 {
+                                s.greet_name.as_str().to_string()
+                            } else {
+                                s.greet_text.as_str().to_string()
+                            };
                             w.edit = Some(f);
                             w.render();
                         }
@@ -1477,15 +2743,41 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let _ = SetFocus(Some(hwnd));
                 }
                 Some(Action::NotchIdle(v)) => prefs::update(|s| s.notch_idle = v),
-                Some(Action::LyricsCompact) => prefs::update(|s| s.lyrics_compact = !s.lyrics_compact),
-                Some(Action::NotchDownloads) => prefs::update(|s| s.notch_downloads = !s.notch_downloads),
+                Some(Action::LyricsCompact) => {
+                    prefs::update(|s| s.lyrics_compact = !s.lyrics_compact)
+                }
+                Some(Action::NotchDownloads) => {
+                    prefs::update(|s| s.notch_downloads = !s.notch_downloads)
+                }
                 Some(Action::NotchSend) => prefs::update(|s| s.notch_send = !s.notch_send),
                 Some(Action::LyricsOnline) => prefs::update(|s| s.lyrics_online = !s.lyrics_online),
                 Some(Action::Donate) => nacre_platform::launch::open(DONATE_URL),
                 Some(Action::MenuLogoPick) => {
-                    let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
-                    let picked = nacre_platform::pick::open_file(prefs::tr("Pilih gambar"), &[(prefs::tr("Gambar logo"), "*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.gif;*.webp;*.tif;*.tiff")]);
-                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_NOTOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
+                    let picked = nacre_platform::pick::open_file(
+                        prefs::tr("Pilih gambar"),
+                        &[(
+                            prefs::tr("Gambar logo"),
+                            "*.png;*.jpg;*.jpeg;*.bmp;*.ico;*.gif;*.webp;*.tif;*.tiff",
+                        )],
+                    );
+                    let _ = SetWindowPos(
+                        hwnd,
+                        Some(HWND_TOPMOST),
+                        0,
+                        0,
+                        0,
+                        0,
+                        SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE,
+                    );
                     if let Some(p) = picked {
                         if crate::menulogo::set(&p) {
                             prefs::broadcast();
@@ -1502,37 +2794,66 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     prefs::broadcast();
                 }
                 Some(Action::RecoveryRestore) => {
-                    let result = std::process::Command::new(crate::paths::guard_exe()).arg("--restore").spawn();
+                    let result = std::process::Command::new(crate::paths::guard_exe())
+                        .arg("--restore")
+                        .spawn();
                     if let Err(e) = result {
                         log::line("recovery", &format!("gagal menjalankan guard restore: {e}"));
                         crate::recovery::restore_runtime();
                     }
                 }
                 Some(Action::RecoveryReset) => {
-                    let body = HSTRING::from(prefs::tr("Reset akan membuat backup dan menghapus tiga file layout. Lanjutkan?"));
+                    let body = HSTRING::from(prefs::tr(
+                        "Reset akan membuat backup dan menghapus tiga file layout. Lanjutkan?",
+                    ));
                     // SAFETY: `body` owns its UTF-16 buffer for the call; `hwnd` is the live Settings window.
                     let yes = unsafe {
-                        MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("ARCHYT"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
+                        MessageBoxW(
+                            Some(hwnd),
+                            PCWSTR(body.as_ptr()),
+                            w!("ARCHYT"),
+                            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+                        ) == IDYES
                     };
                     if yes {
                         match crate::recovery::reset_layout_files() {
                             Ok(backups) => {
-                                log::line("recovery", &format!("layout reset; backups={backups:?}"));
+                                log::line(
+                                    "recovery",
+                                    &format!("layout reset; backups={backups:?}"),
+                                );
                                 let body = HSTRING::from(prefs::tr("Layout direset. Mulai ulang ARCHYT untuk menerapkan perubahan."));
                                 // SAFETY: `body` remains alive for the call; `hwnd` is the live Settings window.
-                                unsafe { let _ = MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("ARCHYT"), MB_OK | MB_ICONINFORMATION); }
+                                unsafe {
+                                    let _ = MessageBoxW(
+                                        Some(hwnd),
+                                        PCWSTR(body.as_ptr()),
+                                        w!("ARCHYT"),
+                                        MB_OK | MB_ICONINFORMATION,
+                                    );
+                                }
                             }
                             Err(e) => {
                                 log::line("recovery", &format!("reset layout gagal: {e}"));
-                                let body = HSTRING::from(prefs::tr("Reset layout gagal. Periksa backup di folder data."));
+                                let body = HSTRING::from(prefs::tr(
+                                    "Reset layout gagal. Periksa backup di folder data.",
+                                ));
                                 // SAFETY: `body` remains alive for the call; `hwnd` is the live Settings window.
-                                unsafe { let _ = MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("ARCHYT"), MB_OK | MB_ICONERROR); }
+                                unsafe {
+                                    let _ = MessageBoxW(
+                                        Some(hwnd),
+                                        PCWSTR(body.as_ptr()),
+                                        w!("ARCHYT"),
+                                        MB_OK | MB_ICONERROR,
+                                    );
+                                }
                             }
                         }
                     }
                 }
                 Some(Action::RecoveryCopy) => {
-                    let copied = nacre_platform::clipboard::copy_text(&crate::recovery::diagnostic_text());
+                    let copied =
+                        nacre_platform::clipboard::copy_text(&crate::recovery::diagnostic_text());
                     log::line("recovery", &format!("diagnosis copied={copied}"));
                 }
                 Some(Action::RecoveryOpenFolder) => {
@@ -1541,6 +2862,25 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         log::line("recovery", &format!("data folder gagal dibuat: {e}"));
                     } else {
                         nacre_platform::launch::open(&dir.to_string_lossy());
+                    }
+                }
+                Some(Action::MonitorScope(scope)) => prefs::update(|s| s.monitor_scope = scope),
+                Some(Action::DockMonitor(mode)) => prefs::update(|s| s.dock_monitor_mode = mode),
+                Some(Action::MonitorNext) => {
+                    let monitors = nacre_platform::monitor::enumerate();
+                    if !monitors.is_empty() {
+                        prefs::update(|s| {
+                            let current = monitors
+                                .iter()
+                                .position(|m| m.device_name == s.selected_monitor.as_str())
+                                .unwrap_or_else(|| {
+                                    monitors.iter().position(|m| m.primary).unwrap_or(0)
+                                });
+                            s.selected_monitor = nacre_core::settings::ShortText::new(
+                                &monitors[(current + 1) % monitors.len()].device_name,
+                            );
+                            s.monitor_scope = nacre_core::settings::MonitorScope::Selected;
+                        });
                     }
                 }
                 Some(Action::LyricsDir) => {
@@ -1585,7 +2925,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::Theme(t)) => prefs::update(|s| s.theme = t),
                 Some(Action::Lang(l)) => prefs::update(|s| s.lang = l),
                 Some(Action::WinShadow) => prefs::update(|s| s.win_shadow = !s.win_shadow),
-                Some(Action::HoverOpen) => prefs::update(|s| s.notch_hover_open = !s.notch_hover_open),
+                Some(Action::HoverOpen) => {
+                    prefs::update(|s| s.notch_hover_open = !s.notch_hover_open)
+                }
                 Some(Action::MenuBarOn) => prefs::update(|s| s.menubar = !s.menubar),
                 Some(Action::MenuBarBehavior(b)) => prefs::update(|s| s.menubar_behavior = b),
                 Some(Action::HotCycle(i)) => prefs::update(|s| s.hot[i] = s.hot[i].next()),
@@ -1609,13 +2951,21 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                 }),
                 Some(Action::IconTint(i)) => prefs::update(|s| s.icon_tint = i),
-                Some(Action::ClipHistory) => prefs::update(|s| s.clipboard_history = !s.clipboard_history),
-                Some(Action::AboveFull) => prefs::update(|s| s.above_fullscreen = !s.above_fullscreen),
+                Some(Action::ClipHistory) => {
+                    prefs::update(|s| s.clipboard_history = !s.clipboard_history)
+                }
+                Some(Action::AboveFull) => {
+                    prefs::update(|s| s.above_fullscreen = !s.above_fullscreen)
+                }
                 Some(Action::KeyOsd) => prefs::update(|s| s.key_osd = !s.key_osd),
                 Some(Action::DockPlates) => prefs::update(|s| s.dock_plates = !s.dock_plates),
                 Some(Action::IconPack) => prefs::update(|s| s.icon_pack = !s.icon_pack),
-                Some(Action::DownloadsStack) => prefs::update(|s| s.downloads_stack = !s.downloads_stack),
-                Some(Action::HideIcons) => prefs::update(|s| s.hide_desktop_icons = !s.hide_desktop_icons),
+                Some(Action::DownloadsStack) => {
+                    prefs::update(|s| s.downloads_stack = !s.downloads_stack)
+                }
+                Some(Action::HideIcons) => {
+                    prefs::update(|s| s.hide_desktop_icons = !s.hide_desktop_icons)
+                }
                 Some(Action::BarStyle(m)) => prefs::update(|s| match m {
                     0 => {
                         s.menubar_glass = false;
@@ -1656,7 +3006,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             let (themed, _) = (prefs::look(Role::Themed), ());
             with_win(|w| {
                 let base = nacre_ui::glass::GlassParams::dark((10.0, 10.0), 24.0 * w.dpi);
-                let _ = w.popup.panel.set_params(side_glass(prefs::apply(base, &themed)));
+                let _ = w
+                    .popup
+                    .panel
+                    .set_params(side_glass(prefs::apply(base, &themed)));
             });
             LRESULT(0)
         }

@@ -88,6 +88,19 @@ pub fn primary() -> Option<Monitor> {
     enumerate().into_iter().find(|m| m.primary)
 }
 
+pub fn by_device_name(name: &str) -> Option<Monitor> {
+    if name.is_empty() {
+        return None;
+    }
+    enumerate()
+        .into_iter()
+        .find(|m| m.device_name.eq_ignore_ascii_case(name))
+}
+
+pub fn selected_or_primary(name: &str) -> Option<Monitor> {
+    by_device_name(name).or_else(primary)
+}
+
 pub fn for_point(point: (i32, i32)) -> Option<Monitor> {
     let monitors = enumerate();
     let bounds: Vec<_> = monitors.iter().map(|m| (m.rect, m.primary)).collect();
@@ -141,7 +154,11 @@ unsafe extern "system" fn recover_window(hwnd: HWND, data: LPARAM) -> BOOL {
     else {
         return BOOL(1);
     };
-    let area = if target.work_area.is_valid() { target.work_area } else { target.rect };
+    let area = if target.work_area.is_valid() {
+        target.work_area
+    } else {
+        target.rect
+    };
     let Some(visible) = monitor::clamp_to_work_area(window, area) else {
         return BOOL(1);
     };
