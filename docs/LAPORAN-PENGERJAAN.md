@@ -210,4 +210,16 @@ ZIP memakai format stored tanpa dependensi baru. Header data descriptor memungki
 
 **Risiko dan uji manual:** belum diverifikasi pada Android/iPhone atau jaringan Wi-Fi nyata. Uji folder kecil dan besar, nama Unicode, subfolder dalam, folder kosong, lebih dari batas file/ukuran/kedalaman, folder dengan symlink/junction, dan ubah/hapus berkas setelah QR dibuat. Folder mengarsipkan file; subfolder kosong tidak direpresentasikan sebagai entri ZIP. ZIP tidak dikompresi dan tidak memakai ZIP64; batas ZIP32 membatasi arsip efektif sedikit di bawah 4 GiB.
 
-**Keputusan desain:** pakai stored ZIP streamed dengan transfer chunked supaya tidak memerlukan dependensi kompresi atau salinan arsip sementara di disk. Tolak nama ZIP berakar/drive/traversal, dan kecualikan file berubah sambil menambahkan penanda arsip. Tidak ada bagian Langkah 5 yang dibatalkan. Langkah 6 tetap belum dikerjakan.
+**Keputusan desain:** pakai stored ZIP streamed dengan transfer chunked supaya tidak memerlukan dependensi kompresi atau salinan arsip sementara di disk. Tolak nama ZIP berakar/drive/traversal, dan kecualikan file berubah sambil menambahkan penanda arsip. Tidak ada bagian Langkah 5 yang dibatalkan.
+
+## Langkah 6 - Seret kartu Scene ke panggung
+
+**Status: Implementasi selesai; verifikasi interaksi pada desktop Windows masih diperlukan.** Inventaris fungsi dan jalur pemulihan dibuat sebelum perubahan source pada [SCENE-DRAG-INVENTORY.md](SCENE-DRAG-INVENTORY.md).
+
+Kartu Scene kini mendukung seret ke area panggung. Ambang 6 piksel menjaga klik biasa, indikator bingkai biru menandai area drop, dan pelepasan kartu memindahkan seluruh grup melalui alur `Stage::add_to_stage` yang sudah ada. Shift-klik tetap bekerja. Tekan `Esc` untuk membatalkan; perubahan model hanya terjadi setelah drop yang valid. Drop di luar panggung, kartu yang sudah berubah, atau jendela sumber yang hilang/keluar dari status parked membatalkan gesture tanpa memindahkan jendela.
+
+**Pemulihan dan batasan:** saat diseret, jendela tidak dipindahkan atau diparkir ulang. Perubahan Stage baru diproses sesudah drop melalui `apply`, yang mempertahankan penyimpanan `parked.txt` dan animasi/unpark yang ada; jika proses mati ketika jendela masih parked, guard tetap memakai alur pemulihan sebelumnya. Tidak ada perubahan pada `opening.txt`, mekanisme guard, atau jalur park/unpark. Scene tetap dinonaktifkan pada konfigurasi multi-monitor.
+
+**Verifikasi otomatis:** `cargo check -p nacre-app`, `cargo test --workspace` (app 10, core 226 lulus/1 diabaikan, platform 24 lulus/1 diabaikan), `cargo build --release`, dan `cargo clippy --workspace --all-targets -- -A clippy::approx_constant` lulus. Clippy menghasilkan warning lama di workspace; pengecualian `approx_constant` menghindari tiga temuan lama yang sebelumnya membuat clippy standar gagal. Tes core baru meliputi batas ambang klik/drag, drop zone, pembatalan, Shift-klik, dan pemindahan anggota grup. Uji mouse/overlay, Esc saat drag, hilangnya jendela, crash dan pemulihan guard perlu dilakukan manual pada desktop Windows.
+
+**Commit implementasi:** `1461b8f` (`feat(scene): drag strip cards to stage`). Commit laporan menyusul.
