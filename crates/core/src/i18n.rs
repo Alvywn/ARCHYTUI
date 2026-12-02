@@ -602,6 +602,20 @@ const EN: &[(&str, &str)] = &[
     ),
     ("Tidak ada aplikasi yang cocok", "No matching apps"),
     ("Cari lebih lanjut di Spotlight", "Search more in Spotlight"),
+    ("Periksa pembaruan otomatis dari GitHub", "Check for updates automatically from GitHub"),
+    ("Periksa sekarang", "Check now"),
+    ("Izinkan ARCHYT memeriksa rilis stabil GitHub sekali sehari? Hanya versi aplikasi yang dikirim ke api.github.com. Tanpa persetujuan, tidak ada permintaan.", "Allow ARCHYT to check GitHub stable releases once a day? Only the app version is sent to api.github.com. No request is made without consent."),
+    ("Ya", "Yes"),
+    ("Tidak", "No"),
+    ("Pembaruan tersedia", "Update available"),
+    ("Versi terbaru", "Latest version"),
+    ("Versi rilis tidak valid", "Invalid release version"),
+    ("Pemeriksaan gagal; coba lagi nanti", "Check failed; try again later"),
+    ("Memeriksa pembaruan…", "Checking for updates…"),
+    ("Versi baru tersedia:", "A new version is available:"),
+    ("Perbarui sekarang", "Update now"),
+    ("Nanti", "Later"),
+    ("Lewati versi ini", "Skip this version"),
 ];
 
 pub fn is_known(src: &str) -> bool {

@@ -414,6 +414,11 @@ pub struct Settings {
     pub monitor_scope: MonitorScope,
     pub selected_monitor: ShortText,
     pub dock_monitor_mode: DockMonitorMode,
+    pub update_check: bool,
+    pub update_prompted: bool,
+    pub update_last_check: u64,
+    pub update_skip_version: ShortText,
+    pub update_last_status: ShortText,
 }
 
 impl Default for Settings {
@@ -490,6 +495,11 @@ impl Default for Settings {
             monitor_scope: MonitorScope::Primary,
             selected_monitor: ShortText::EMPTY,
             dock_monitor_mode: DockMonitorMode::Primary,
+            update_check: false,
+            update_prompted: false,
+            update_last_check: 0,
+            update_skip_version: ShortText::EMPTY,
+            update_last_status: ShortText::EMPTY,
         }
     }
 }
@@ -818,6 +828,11 @@ impl Settings {
                 "dock_monitor_mode" => {
                     s.dock_monitor_mode = DockMonitorMode::parse(v).unwrap_or(s.dock_monitor_mode)
                 }
+                "update_check" => { if let Some(b) = parse_bool(v) { s.update_check = b; } }
+                "update_prompted" => { if let Some(b) = parse_bool(v) { s.update_prompted = b; } }
+                "update_last_check" => { if let Ok(n) = v.parse::<u64>() { s.update_last_check = n; } }
+                "update_skip_version" => s.update_skip_version = ShortText::new(v),
+                "update_last_status" => s.update_last_status = ShortText::new(v),
                 "notch_island" => {
                     if let Some(b) = parse_bool(v) {
                         s.notch_island = b;
@@ -845,7 +860,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ARCHYT settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nmenubar_behavior={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nabove_fullscreen={}\nclipboard_history={}\nclipboard_save_pins={}\nclipboard_images={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nkey_osd={}\nmonitor_scope={}\nselected_monitor={}\ndock_monitor_mode={}\n",
+            "# ARCHYT settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nmenubar_behavior={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nabove_fullscreen={}\nclipboard_history={}\nclipboard_save_pins={}\nclipboard_images={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nkey_osd={}\nmonitor_scope={}\nselected_monitor={}\ndock_monitor_mode={}\nupdate_check={}\nupdate_prompted={}\nupdate_last_check={}\nupdate_skip_version={}\nupdate_last_status={}\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -919,7 +934,12 @@ impl Settings {
             self.key_osd,
             self.monitor_scope.key(),
             self.selected_monitor.as_str(),
-            self.dock_monitor_mode.key()
+            self.dock_monitor_mode.key(),
+            self.update_check,
+            self.update_prompted,
+            self.update_last_check,
+            self.update_skip_version.as_str(),
+            self.update_last_status.as_str()
         )
     }
 }
@@ -1053,6 +1073,23 @@ pub fn bar_look(s: &Settings, system_dark: bool) -> Look {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn update_settings_default_off_and_round_trip() {
+        let mut s = Settings::parse("takeover=false\n");
+        assert!(!s.update_check);
+        assert!(!s.update_prompted);
+        s.update_check = true;
+        s.update_prompted = true;
+        s.update_last_check = 1_700_000_000;
+        s.update_skip_version = ShortText::new("0.5.0");
+        s.update_last_status = ShortText::new("Pembaruan tersedia 0.5.0");
+        let again = Settings::parse(&s.serialize());
+        assert!(again.update_check && again.update_prompted);
+        assert_eq!(again.update_last_check, s.update_last_check);
+        assert_eq!(again.update_skip_version.as_str(), "0.5.0");
+        assert_eq!(again.update_last_status.as_str(), "Pembaruan tersedia 0.5.0");
+    }
 
     #[test]
     fn bar_styles_force_theme_and_are_denser_than_glass() {

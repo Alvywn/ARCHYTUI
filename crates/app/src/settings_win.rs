@@ -170,6 +170,8 @@ enum Action {
     MonitorScope(nacre_core::settings::MonitorScope),
     MonitorNext,
     DockMonitor(nacre_core::settings::DockMonitorMode),
+    UpdateCheck,
+    UpdateNow,
 }
 
 struct Region {
@@ -1398,11 +1400,11 @@ impl Win {
                 ),
                 (
                     Some(prefs::tr("Tentang")),
-                    vec![RowDef::Pick(
-                        prefs::tr("Dibuat oleh kreativa.dev"),
-                        prefs::tr("Belikan aku kopi").to_string(),
-                        Action::Donate,
-                    )],
+                    vec![
+                        RowDef::Toggle(prefs::tr("Periksa pembaruan otomatis dari GitHub"), s.update_check, Action::UpdateCheck),
+                        RowDef::Pick(prefs::tr("Periksa sekarang"), crate::updates::status_text(), Action::UpdateNow),
+                        RowDef::Pick(prefs::tr("Dibuat oleh kreativa.dev"), prefs::tr("Belikan aku kopi").to_string(), Action::Donate),
+                    ],
                 ),
             ],
             1 => vec![
@@ -2774,6 +2776,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     prefs::update(|s| s.notch_downloads = !s.notch_downloads)
                 }
                 Some(Action::NotchSend) => prefs::update(|s| s.notch_send = !s.notch_send),
+                Some(Action::UpdateCheck) => prefs::update(|s| s.update_check = !s.update_check),
+                Some(Action::UpdateNow) => crate::updates::manual_check(),
                 Some(Action::LyricsOnline) => prefs::update(|s| s.lyrics_online = !s.lyrics_online),
                 Some(Action::Donate) => nacre_platform::launch::open(DONATE_URL),
                 Some(Action::MenuLogoPick) => {

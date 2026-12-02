@@ -294,7 +294,7 @@ Jendela Pengaturan ARCHYT bergaya panel pengaturan modern: sidebar berikon warna
 
 | Halaman | Isi |
 |---|---|
-| **Umum** | Bahasa (Indonesia/English), jalankan saat login, sembunyikan taskbar Windows, sembunyikan ikon desktop, selalu di atas jendela layar penuh, animasi jendela, bayangan jendela aktif |
+| **Umum** | Bahasa (Indonesia/English), jalankan saat login, sembunyikan taskbar Windows, sembunyikan ikon desktop, selalu di atas jendela layar penuh, animasi jendela, bayangan jendela aktif; Tentang menyediakan pemeriksaan pembaruan GitHub (mati sampai disetujui) |
 | **Deck** | Aktifkan Deck, perilaku, penempatan monitor, ikon seragam, ukuran ikon, jarak, zoom, jarak dari tepi, kebulatan sudut |
 | **Visor** | Aktifkan Visor, perilaku, kebulatan sudut, buka otomatis saat kursor di Visor |
 | **Rail** | Aktifkan Rail, monitor utama/terpilih, pemilih perangkat layar, latar (Transparan, Terang, Gelap, Material), jam 24 jam |
@@ -341,11 +341,11 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 
 ## 13. Privasi dan keamanan
 
-- **Tanpa telemetri.** ARCHYT tidak mengumpulkan atau mengirim data pemakaian. Satu-satunya permintaan jaringan yang dilakukan ARCHYT
-  sendiri adalah **pencarian lirik** untuk Visor: bila lagu tidak punya berkas `.lrc` lokal, ARCHYT bertanya ke
+- **Tanpa telemetri.** ARCHYT tidak mengumpulkan atau mengirim data pemakaian. Permintaan jaringan tanpa tindakan pengguna adalah **pencarian lirik** untuk Visor: bila lagu tidak punya berkas `.lrc` lokal, ARCHYT bertanya ke
   [LRCLIB](https://lrclib.net) dengan judul, artis, album, dan durasi lagu saja, lalu menyimpan jawabannya di
   `%APPDATA%\ARCHYT\lyrics\cache`. Aktif bawaan; matikan di Pengaturan → Visor → Lirik → "Cari lirik online (LRCLIB)".
   Baris "Cari di web" di Quick Search hanya membuka browser Anda bila Anda memilihnya.
+- **Pembaruan GitHub (opt-in).** Default mati. Setelah memilih Ya, ARCHYT meminta endpoint HTTPS `api.github.com` saat startup paling sering sekali per 24 jam. User-Agent dan permintaan hanya memuat versi ARCHYT; catatan rilis ditampilkan sebagai teks polos. Periksa sekarang adalah tindakan manual. Safe mode tidak menjalankan pemeriksaan.
 - **Data lokal.** Pengaturan, sematan, dan log disimpan di `%APPDATA%\ARCHYT`. Tidak ada data yang dikumpulkan.
 - **Unduhan di Visor.** ARCHYT hanya membaca nama dan ukuran berkas sementara di folder Unduhan, antrean pemasangan Microsoft
   Store milik Windows, dan berkas status Steam (`appmanifest_*.acf`); isi berkas tidak dibuka dan tidak ada yang dikirim.

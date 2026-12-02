@@ -20,6 +20,6 @@ features = [
   "Win32_NetworkManagement_Ndis", "Devices_Bluetooth", "Devices_Enumeration",
   "Win32_System_WinRT", "Win32_System_RestartManager",
   "Win32_Media_KernelStreaming",
-  "ApplicationModel_Appointments", "Win32_System_Time", "Networking_Connectivity",
+  "ApplicationModel_Appointments", "Data", "Data_Json", "Win32_System_Time", "Networking_Connectivity",
   "Win32_Security", "Win32_Security_Cryptography", "Win32_System_Diagnostics_ToolHelp", "Globalization",
 ]

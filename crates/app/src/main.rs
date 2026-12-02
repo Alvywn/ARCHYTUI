@@ -30,6 +30,7 @@ mod strip;
 mod topmost;
 mod macshortcuts;
 mod single_instance;
+mod updates;
 
 use nacre_core::visibility::policy::Mode;
 use nacre_platform::{log, shell::taskbar};
@@ -164,6 +165,7 @@ fn main() {
     let Ok(main_hwnd) = mainwin::create() else { return };
     single_instance::listen(event, main_hwnd);
     mainwin::add_tray(main_hwnd);
+    updates::init(main_hwnd, args.safe_mode);
     if let Some(s) = args.exit_after {
         mainwin::set_exit_timer(main_hwnd, s);
     }

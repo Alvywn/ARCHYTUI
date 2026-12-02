@@ -22,5 +22,6 @@ pub mod spotlight;
 pub mod stage;
 pub mod symbols;
 pub mod trash;
+pub mod update;
 pub mod visibility;
 pub mod widgets;
