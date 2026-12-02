@@ -120,7 +120,7 @@ Every part of ARCHYT is independent. Keep only the pieces you like:
 | Window animations | *Settings → General → Window animations* |
 | Recent apps in the Deck | *Settings → Deck → Recent apps* |
 | Recovery tools | *Settings → Recovery* |
-| GitHub update checks | Settings About (off by default) |
+| GitHub update checks | Settings → General → About (off by default) |
 | Send to phone | *Settings → Visor → Activity → Send to phone over QR* |
 
 Use only the Deck with your normal taskbar, only the Visor, only the Rail — any mix works.
