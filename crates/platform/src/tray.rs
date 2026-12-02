@@ -69,7 +69,7 @@ pub fn expand_known_guid(raw: &str) -> String {
         ("{F38BF404-1D43-42F2-9305-67DE0B28FC23}", "SystemRoot", r"C:\Windows"),
     ];
     for (guid, env_key, fallback) in table {
-        if raw.len() >= guid.len() && raw[..guid.len()].eq_ignore_ascii_case(guid) {
+        if raw.get(..guid.len()).is_some_and(|p| p.eq_ignore_ascii_case(guid)) {
             let rest = &raw[guid.len()..];
             let base = if fallback.ends_with("System32") {
                 std::env::var(env_key).map(|r| format!(r"{r}\System32")).unwrap_or_else(|_| fallback.to_string())
@@ -258,5 +258,30 @@ pub fn quit(app: &TrayApp) {
                 focus::close_elevated_pids(alive, true);
             }
         });
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::expand_known_guid;
+
+    #[test]
+    fn expand_known_guid_handles_non_ascii_at_byte_38_without_panicking() {
+        // 37 ASCII bytes + 2-byte UTF-8 ('é' = C3 A9) => byte 38 splits 'é'
+        let accented = format!("{}\u{00E9}\\app.exe", "a".repeat(37));
+        assert_eq!(expand_known_guid(&accented), accented);
+
+        // 37 ASCII bytes + 3-byte CJK ('日') => byte 38 splits '日'
+        let cjk = format!("{}日本語\\steam.exe", "C:\\Users\\".to_string() + &"x".repeat(28));
+        assert_eq!(expand_known_guid(&cjk), cjk);
+
+        // 36 ASCII bytes + 4-byte emoji ('🔥') => byte 38 splits '🔥'
+        let emoji = format!("{}🔥\\tool.exe", "a".repeat(36));
+        assert_eq!(expand_known_guid(&emoji), emoji);
+
+        // Valid GUID prefix (case-insensitive) still expands
+        let expanded = expand_known_guid("{f38bf404-1d43-42f2-9305-67de0b28fc23}\\notepad.exe");
+        assert!(expanded.ends_with("\\notepad.exe"));
+        assert!(!expanded.starts_with('{'));
     }
 }
