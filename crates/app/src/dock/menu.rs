@@ -206,7 +206,7 @@ unsafe extern "system" fn proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT
             let picked = LIVE.with(|c| c.borrow().as_ref().and_then(|live| row_at(live, x, y).map(|i| (live.rows[i].2.id, live.rows[i].2.keep_open || live.owner_hides))));
             if let Some((id, keep)) = picked {
                 if !keep {
-                    nacre_platform::input::end_dismiss(target.0 as isize);
+                    nacre_platform::input::end_dismiss(h.0 as isize);
                     let _ = ShowWindow(h, SW_HIDE);
                 }
                 let _ = PostMessageW(Some(target), MENU_PICK, WPARAM(id), LPARAM(0));
@@ -262,7 +262,7 @@ impl Menu {
         if !self.popup.is_visible() || self.closing {
             return;
         }
-        nacre_platform::input::end_dismiss(self.target.0 as isize);
+        nacre_platform::input::end_dismiss(self.popup.hwnd.0 as isize);
         LIVE.with(|c| *c.borrow_mut() = None);
         if crate::motion::pop_out(comp, self.popup.root(), self.pop_at, 0.55, crate::motion::CC_CLOSE_MS).is_ok() {
             self.closing = true;
@@ -483,7 +483,7 @@ impl Menu {
             self.popup.show();
             self.popup.fade_in(comp, !above);
         }
-        nacre_platform::input::begin_dismiss((px, py, px + wi, py + hi), self.target.0 as isize, MENU_CLOSE);
+        nacre_platform::input::begin_dismiss((px, py, px + wi, py + hi), self.popup.hwnd.0 as isize, self.target.0 as isize, MENU_CLOSE);
         Ok(())
     }
 
@@ -494,7 +494,7 @@ impl Menu {
     }
 
     pub fn hide(&self) {
-        nacre_platform::input::end_dismiss(self.target.0 as isize);
+        nacre_platform::input::end_dismiss(self.popup.hwnd.0 as isize);
         unsafe {
             let _ = KillTimer(Some(self.popup.hwnd), T_HIDE);
         }

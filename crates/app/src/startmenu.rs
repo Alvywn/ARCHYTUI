@@ -631,7 +631,7 @@ impl State {
             let pop_x = (self.anchor.0 - px).clamp(24, (wi - 24).max(24)) as f32;
             let _ = motion::pop_in(&self.comp, self.popup.root(), Vector3 { X: pop_x, Y: h, Z: 0.0 }, 0.88, 1.02, 0, 220);
         }
-        input::begin_dismiss((px, py, px + wi, py + hi), self.popup.hwnd.0 as isize, WM_DISMISS);
+        input::begin_dismiss((px, py, px + wi, py + hi), self.popup.hwnd.0 as isize, self.popup.hwnd.0 as isize, WM_DISMISS);
     }
 
     fn draw_contents(&mut self, w: f32, h: f32) {

@@ -648,7 +648,7 @@ impl Cc {
         if self.edit {
             nacre_platform::input::end_dismiss(hwnd.0 as isize);
         } else {
-            nacre_platform::input::begin_dismiss((rect.0, rect.1, rect.0 + rect.2, rect.1 + rect.3), hwnd.0 as isize, WM_CLOSE_CC);
+            nacre_platform::input::begin_dismiss((rect.0, rect.1, rect.0 + rect.2, rect.1 + rect.3), hwnd.0 as isize, hwnd.0 as isize, WM_CLOSE_CC);
         }
     }
 

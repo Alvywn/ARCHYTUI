@@ -6,7 +6,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 
 static HOOK: AtomicIsize = AtomicIsize::new(0);
-static TARGET: AtomicIsize = AtomicIsize::new(0);
+static POPUP: AtomicIsize = AtomicIsize::new(0);
+static NOTIFY: AtomicIsize = AtomicIsize::new(0);
 static MSG: AtomicU32 = AtomicU32::new(0);
 static RECT: [std::sync::atomic::AtomicI32; 4] = [const { std::sync::atomic::AtomicI32::new(0) }; 4];
 
@@ -25,12 +26,22 @@ unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if code >= 0 {
         let m = wp.0 as u32;
         if matches!(m, WM_LBUTTONDOWN | WM_RBUTTONDOWN | WM_MBUTTONDOWN | WM_XBUTTONDOWN) {
-            let target = TARGET.load(Ordering::Acquire);
-            let target_hwnd = HWND(target as *mut _);
+            let popup = POPUP.load(Ordering::Acquire);
+            let notify = NOTIFY.load(Ordering::Acquire);
+            let popup_hwnd = HWND(popup as *mut _);
+            let notify_hwnd = HWND(notify as *mut _);
             // SAFETY: `IsWindow` and `IsWindowVisible` accept any HWND value safely and return
-            // FALSE if the handle is invalid or already destroyed.
-            if target == 0 || !IsWindow(Some(target_hwnd)).as_bool() || !IsWindowVisible(target_hwnd).as_bool() {
-                TARGET.store(0, Ordering::Release);
+            // FALSE if the handle is invalid or already destroyed. Visibility is checked on
+            // `popup_hwnd` (the visible menu/popup), while `notify_hwnd` may be a hidden
+            // `HWND_MESSAGE` controller window that only needs to still exist (`IsWindow`).
+            if popup == 0
+                || notify == 0
+                || !IsWindow(Some(popup_hwnd)).as_bool()
+                || !IsWindowVisible(popup_hwnd).as_bool()
+                || !IsWindow(Some(notify_hwnd)).as_bool()
+            {
+                POPUP.store(0, Ordering::Release);
+                NOTIFY.store(0, Ordering::Release);
                 unhook_now();
                 return CallNextHookEx(None, code, wp, lp);
             }
@@ -46,7 +57,7 @@ unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             let inside = pt.x >= l && pt.x < r && pt.y >= t && pt.y < b;
             if !inside {
                 let packed = ((pt.y as i16 as u16 as u32) << 16) | (pt.x as i16 as u16 as u32);
-                let _ = PostMessageW(Some(target_hwnd), MSG.load(Ordering::Acquire), WPARAM(0), LPARAM(packed as isize));
+                let _ = PostMessageW(Some(notify_hwnd), MSG.load(Ordering::Acquire), WPARAM(0), LPARAM(packed as isize));
                 return LRESULT(1);
             }
         }
@@ -54,25 +65,27 @@ unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     CallNextHookEx(None, code, wp, lp)
 }
 
-pub fn begin_dismiss(rect: (i32, i32, i32, i32), target: isize, msg: u32) {
+pub fn begin_dismiss(rect: (i32, i32, i32, i32), popup: isize, notify: isize, msg: u32) {
     unhook_now();
     RECT[0].store(rect.0, Ordering::Relaxed);
     RECT[1].store(rect.1, Ordering::Relaxed);
     RECT[2].store(rect.2, Ordering::Relaxed);
     RECT[3].store(rect.3, Ordering::Relaxed);
     MSG.store(msg, Ordering::Release);
-    TARGET.store(target, Ordering::Release);
+    NOTIFY.store(notify, Ordering::Release);
+    POPUP.store(popup, Ordering::Release);
     // SAFETY: `proc` is a valid `extern "system"` callback for `WH_MOUSE_LL` with matching signature.
     if let Ok(h) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(proc), None, 0) } {
         HOOK.store(h.0 as isize, Ordering::Release);
     }
 }
 
-pub fn end_dismiss(owner: isize) {
-    if owner == 0 {
+pub fn end_dismiss(popup: isize) {
+    if popup == 0 {
         return;
     }
-    if TARGET.compare_exchange(owner, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+    if POPUP.compare_exchange(popup, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
+        NOTIFY.store(0, Ordering::Release);
         unhook_now();
     }
 }
