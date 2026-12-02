@@ -1,5 +1,6 @@
 pub mod download;
 pub mod send;
+pub mod zip;
 pub mod glance;
 pub mod json;
 pub mod lrclib;

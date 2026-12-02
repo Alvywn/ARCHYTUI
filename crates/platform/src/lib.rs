@@ -31,6 +31,7 @@ pub mod recycle;
 pub mod radio;
 pub mod shell;
 pub mod sendsrv;
+mod sendzip;
 pub mod startup;
 pub mod sys;
 pub mod text;

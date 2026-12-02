@@ -1,5 +1,5 @@
-use nacre_core::notch::send::{ascii_name, is_private, page, pct, token, url};
-use std::io::{BufRead, BufReader, Read, Write};
+use nacre_core::notch::send::{ascii_name, is_private, page_items, pct, token, url, PageItem};
+use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddr, TcpListener, TcpStream, UdpSocket};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use std::sync::mpsc::{channel, Receiver, Sender};
@@ -20,8 +20,27 @@ pub struct Progress {
 pub struct Server {
     pub url: String,
     pub progress: Receiver<Progress>,
+    pub transfers: Vec<TransferInfo>,
     stop: Arc<AtomicBool>,
     addr: SocketAddr,
+}
+
+#[derive(Clone, Debug)]
+pub struct TransferInfo {
+    pub name: String,
+    pub display_name: String,
+    pub size: u64,
+    pub folder_files: Option<usize>,
+}
+
+enum Source {
+    File(String),
+    Folder(crate::sendzip::Folder),
+}
+
+struct Transfer {
+    info: TransferInfo,
+    source: Source,
 }
 
 impl Drop for Server {
@@ -57,7 +76,8 @@ fn random10() -> Result<[u8; 10], String> {
 }
 
 struct Shared {
-    files: Vec<(String, String, u64)>,
+    files: Vec<Transfer>,
+    page_items: Vec<PageItem>,
     reached: Mutex<Vec<u64>>,
     active: Mutex<usize>,
     tx: Mutex<Sender<Progress>>,
@@ -73,11 +93,11 @@ impl Shared {
         }
         *last = Instant::now();
         let reached = self.reached.lock().unwrap_or_else(|e| e.into_inner());
-        let total: u64 = self.files.iter().map(|f| f.2).sum();
+        let total: u64 = self.files.iter().fold(0u64, |n, f| n.saturating_add(f.info.size));
         let p = Progress {
             sent: reached.iter().sum(),
             total,
-            files_done: reached.iter().zip(&self.files).filter(|(r, f)| **r >= f.2).count(),
+            files_done: reached.iter().zip(&self.files).filter(|(r, f)| **r >= f.info.size).count(),
             active: *self.active.lock().unwrap_or_else(|e| e.into_inner()) > 0,
         };
         let _ = self.tx.lock().unwrap_or_else(|e| e.into_inner()).send(p);
@@ -119,6 +139,47 @@ fn respond(s: &mut TcpStream, status: &str, ctype: &str, body: &[u8]) {
     let _ = s.write_all(body);
 }
 
+struct Chunked<'a>(&'a mut TcpStream);
+
+impl Chunked<'_> {
+    fn finish(&mut self) -> io::Result<()> {
+        self.0.write_all(b"0\r\n\r\n")
+    }
+}
+
+impl Write for Chunked<'_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        if buf.is_empty() { return Ok(0); }
+        write!(self.0, "{:X}\r\n", buf.len())?;
+        self.0.write_all(buf)?;
+        self.0.write_all(b"\r\n")?;
+        Ok(buf.len())
+    }
+    fn flush(&mut self) -> io::Result<()> { self.0.flush() }
+}
+
+struct TransferProgress<'a, 'b> {
+    out: Chunked<'a>,
+    shared: &'b Shared,
+    index: usize,
+    sent: u64,
+    total: u64,
+}
+
+impl Write for TransferProgress<'_, '_> {
+    fn write(&mut self, buf: &[u8]) -> io::Result<usize> {
+        let n = self.out.write(buf)?;
+        self.sent = self.sent.saturating_add(n as u64);
+        {
+            let mut reached = self.shared.reached.lock().unwrap_or_else(|e| e.into_inner());
+            reached[self.index] = self.sent.min(self.total);
+        }
+        self.shared.report(false);
+        Ok(n)
+    }
+    fn flush(&mut self) -> io::Result<()> { self.out.flush() }
+}
+
 fn serve(mut s: TcpStream, tok: &str, sh: &Shared, en: bool) {
     let _ = s.set_write_timeout(Some(Duration::from_secs(30)));
     let Ok(clone) = s.try_clone() else { return };
@@ -151,73 +212,110 @@ fn serve(mut s: TcpStream, tok: &str, sh: &Shared, en: bool) {
     }
     let base = format!("/{tok}/");
     if path == format!("/{tok}") || path == base {
-        let list: Vec<(String, u64)> = sh.files.iter().map(|f| (f.1.clone(), f.2)).collect();
-        respond(&mut s, "200 OK", "text/html; charset=utf-8", page(tok, &list, en).as_bytes());
+        respond(&mut s, "200 OK", "text/html; charset=utf-8", page_items(tok, &sh.page_items, en).as_bytes());
         return;
     }
     let Some(i) = path.strip_prefix(&format!("{base}f/")).and_then(|n| n.parse::<usize>().ok()).filter(|i| *i < sh.files.len()) else {
         respond(&mut s, "404 Not Found", "text/plain", b"");
         return;
     };
-    let (fpath, name, cached_size) = &sh.files[i];
-    let Ok(f) = std::fs::File::open(fpath) else {
-        respond(&mut s, "404 Not Found", "text/plain", b"");
-        return;
-    };
-    let size = f.metadata().map(|m| m.len()).unwrap_or(*cached_size);
-    let mut limited = f.take(size);
-    let head = format!(
-        "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\nContent-Disposition: attachment; filename=\"{}\"; filename*=UTF-8''{}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-        ascii_name(name),
-        pct(name)
-    );
-    if s.write_all(head.as_bytes()).is_err() {
-        return;
-    }
-    *sh.active.lock().unwrap_or_else(|e| e.into_inner()) += 1;
-    sh.report(true);
-    let mut buf = vec![0u8; 64 * 1024];
-    let mut sent = 0u64;
-    loop {
-        let n = match limited.read(&mut buf) {
-            Ok(0) | Err(_) => break,
-            Ok(n) => n,
-        };
-        if s.write_all(&buf[..n]).is_err() {
-            break;
+    let transfer = &sh.files[i];
+    match &transfer.source {
+        Source::File(fpath) => {
+            let Ok(f) = std::fs::File::open(fpath) else {
+                respond(&mut s, "404 Not Found", "text/plain", b"");
+                return;
+            };
+            let size = f.metadata().map(|m| m.len()).unwrap_or(transfer.info.size);
+            let mut limited = f.take(size);
+            let name = &transfer.info.name;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/octet-stream\r\nContent-Length: {size}\r\nContent-Disposition: attachment; filename=\"{}\"; filename*=UTF-8''{}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                ascii_name(name), pct(name)
+            );
+            if s.write_all(head.as_bytes()).is_err() { return; }
+            *sh.active.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+            sh.report(true);
+            let mut buf = vec![0u8; 64 * 1024];
+            let mut sent = 0u64;
+            loop {
+                let n = match limited.read(&mut buf) { Ok(0) | Err(_) => break, Ok(n) => n };
+                if s.write_all(&buf[..n]).is_err() { break; }
+                sent += n as u64;
+                let mut reached = sh.reached.lock().unwrap_or_else(|e| e.into_inner());
+                reached[i] = reached[i].max(sent.min(transfer.info.size));
+                drop(reached);
+                sh.report(false);
+            }
+            *sh.active.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+            sh.report(true);
         }
-        sent += n as u64;
-        {
-            let mut reached = sh.reached.lock().unwrap_or_else(|e| e.into_inner());
-            reached[i] = reached[i].max(sent.min(*cached_size));
+        Source::Folder(folder) => {
+            let name = &transfer.info.name;
+            let head = format!(
+                "HTTP/1.1 200 OK\r\nContent-Type: application/zip\r\nTransfer-Encoding: chunked\r\nContent-Disposition: attachment; filename=\"{}\"; filename*=UTF-8''{}\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
+                ascii_name(name), pct(name)
+            );
+            if s.write_all(head.as_bytes()).is_err() { return; }
+            *sh.active.lock().unwrap_or_else(|e| e.into_inner()) += 1;
+            sh.report(true);
+            let chunked = Chunked(&mut s);
+            let mut out = TransferProgress { out: chunked, shared: sh, index: i, sent: 0, total: transfer.info.size };
+            match crate::sendzip::stream(&mut out, folder) {
+                Ok(_) => {
+                    if let Err(e) = out.out.finish() {
+                        crate::log::line("kirim", &format!("akhir respons ZIP gagal: {e}"));
+                    } else {
+                        let mut reached = sh.reached.lock().unwrap_or_else(|e| e.into_inner());
+                        reached[i] = transfer.info.size;
+                    }
+                }
+                Err(e) => crate::log::line("kirim", &format!("stream ZIP gagal: {e}")),
+            }
+            *sh.active.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
+            sh.report(true);
         }
-        sh.report(false);
     }
-    *sh.active.lock().unwrap_or_else(|e| e.into_inner()) -= 1;
-    sh.report(true);
 }
 
 pub fn start(paths: &[String], en: bool, notify: impl Fn() + Send + Sync + 'static) -> Result<Server, String> {
-    let files: Vec<(String, String, u64)> = paths
-        .iter()
-        .filter_map(|p| {
-            let md = std::fs::metadata(p).ok().filter(|m| m.is_file())?;
-            let name = std::path::Path::new(p).file_name()?.to_string_lossy().to_string();
-            Some((p.clone(), name, md.len()))
-        })
-        .collect();
+    let mut files = Vec::new();
+    for p in paths {
+        let path = std::path::Path::new(p);
+        let metadata = match std::fs::symlink_metadata(path) { Ok(m) => m, Err(_) => continue };
+        if crate::sendzip::is_reparse(&metadata) {
+            crate::log::line("kirim", &format!("melewati symlink/junction sumber: {}", path.display()));
+            continue;
+        }
+        if metadata.is_dir() {
+            let folder = crate::sendzip::scan(path)?;
+            let display_name = folder.root_name.clone();
+            files.push(Transfer {
+                info: TransferInfo { name: format!("{display_name}.zip"), display_name, size: folder.estimated_size, folder_files: Some(folder.files.len()) },
+                source: Source::Folder(folder),
+            });
+        } else if metadata.is_file() || path.is_file() {
+            let md = std::fs::metadata(path).ok().filter(|m| m.is_file());
+            if let (Some(md), Some(name)) = (md, path.file_name()) {
+                let name = name.to_string_lossy().to_string();
+                files.push(Transfer { info: TransferInfo { display_name: name.clone(), name, size: md.len(), folder_files: None }, source: Source::File(p.clone()) });
+            }
+        }
+    }
     if files.is_empty() {
-        return Err("tidak ada berkas (folder belum didukung)".into());
+        return Err("tidak ada berkas atau folder yang dapat dikirim".into());
     }
     let ip = if std::env::var_os("NACRE_SEND_LOOPBACK").is_some() { Ipv4Addr::LOCALHOST } else { lan_ip().ok_or("tidak tersambung ke jaringan lokal")? };
     let listener = TcpListener::bind((ip, 0)).map_err(|e| e.to_string())?;
     let addr = listener.local_addr().map_err(|e| e.to_string())?;
     let tok = token(&random10()?);
     let link = url(ip.octets(), addr.port(), &tok);
+    let page_items: Vec<PageItem> = files.iter().map(|f| PageItem { name: f.info.name.clone(), size: f.info.size, folder_files: f.info.folder_files }).collect();
     let (tx, rx) = channel();
     let stop = Arc::new(AtomicBool::new(false));
     let n = files.len();
-    let sh = Arc::new(Shared { files, reached: Mutex::new(vec![0; n]), active: Mutex::new(0), tx: Mutex::new(tx), last: Mutex::new(Instant::now()), notify: Box::new(notify) });
+    let transfers = files.iter().map(|f| f.info.clone()).collect();
+    let sh = Arc::new(Shared { files, page_items, reached: Mutex::new(vec![0; n]), active: Mutex::new(0), tx: Mutex::new(tx), last: Mutex::new(Instant::now()), notify: Box::new(notify) });
     let stop2 = stop.clone();
     let live = Arc::new(AtomicUsize::new(0));
     std::thread::spawn(move || {
@@ -239,7 +337,7 @@ pub fn start(paths: &[String], en: bool, notify: impl Fn() + Send + Sync + 'stat
         }
     });
     crate::log::line("kirim", &format!("sesi dimulai: {n} berkas, port {}", addr.port()));
-    Ok(Server { url: link, progress: rx, stop, addr })
+    Ok(Server { url: link, progress: rx, transfers, stop, addr })
 }
 
 #[cfg(test)]
@@ -277,6 +375,45 @@ mod tests {
     fn header_non_utf8_tetap_dilayani() {
         let srv = server("utf8");
         assert!(ask(srv.addr, b"GET /x HTTP/1.1\r\nX-A: \xff\xfe\r\n\r\n").starts_with("HTTP/1.1 404"));
+    }
+
+    #[test]
+    fn folder_is_served_as_chunked_utf8_zip() {
+        std::env::set_var("NACRE_SEND_LOOPBACK", "1");
+        let root = std::env::temp_dir().join(format!("nacre-send-folder-{}-資料", std::process::id()));
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("子")).unwrap();
+        std::fs::write(root.join("子/記録.txt"), b"folder payload").unwrap();
+        let srv = start(&[root.to_string_lossy().to_string()], true, || {}).unwrap();
+        assert_eq!(srv.transfers[0].folder_files, Some(1));
+        let tok = srv.url.rsplit('/').find(|s| !s.is_empty()).unwrap();
+        let response = ask_bytes(srv.addr, format!("GET /{tok}/f/0 HTTP/1.1\r\nHost: x\r\n\r\n").as_bytes());
+        let split = response.windows(4).position(|w| w == b"\r\n\r\n").unwrap() + 4;
+        assert!(std::str::from_utf8(&response[..split]).unwrap().contains("Transfer-Encoding: chunked"));
+        let mut body = Vec::new();
+        let mut pos = split;
+        loop {
+            let end = response[pos..].windows(2).position(|w| w == b"\r\n").unwrap() + pos;
+            let size = usize::from_str_radix(std::str::from_utf8(&response[pos..end]).unwrap(), 16).unwrap();
+            pos = end + 2;
+            if size == 0 { break; }
+            body.extend_from_slice(&response[pos..pos + size]);
+            pos += size + 2;
+        }
+        assert!(body.starts_with(b"PK\x03\x04"));
+        assert!(body.windows("資料/子/記録.txt".len()).any(|w| w == "資料/子/記録.txt".as_bytes()));
+        assert!(body.windows(4).any(|w| w == b"PK\x05\x06"));
+        drop(srv);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+    fn ask_bytes(addr: SocketAddr, req: &[u8]) -> Vec<u8> {
+        let mut c = TcpStream::connect(addr).unwrap();
+        c.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+        c.write_all(req).unwrap();
+        let mut out = Vec::new();
+        c.read_to_end(&mut out).unwrap();
+        out
     }
 
     #[test]

@@ -120,10 +120,12 @@ dengan…** (dialog "Buka dengan" Windows untuk berkas pertama).
 
 ### Kirim ke HP
 
-Taruh berkas di zona **Kirim** (atau klik kanan berkas di Rak → **Kirim ke HP**). Tab Rak menampilkan **kode QR**.
+Taruh berkas atau folder di zona **Kirim** (atau klik kanan berkas di Rak → **Kirim ke HP**). Folder dikemas menjadi ZIP dengan metode stored (tanpa kompresi); halaman QR menampilkan nama arsip dan jumlah berkas. Batas per folder: 5.000 berkas, total 4 GB, kedalaman 64 tingkat, dan panjang nama entri 4 KiB. Symlink/junction dilewati dan dicatat di log.
 Arahkan kamera HP (Android atau iPhone, tanpa aplikasi tambahan) ke QR itu, buka tautannya, lalu ketuk **Unduh** di
 halaman yang muncul. Kemajuan tampil di kartu dan di Visor tertutup (busur hijau dengan panah ke atas), lalu
 "Terkirim ✓".
+
+Jika berkas hilang, berubah, atau gagal dibaca saat arsip dibuat, entri tersebut dilewati dan ZIP menyertakan `ARCHYT-INCOMPLETE.txt` dengan hingga 200 nama yang dikecualikan; rincian lengkap ada di `archyt.log`. Arsip dikirim dengan transfer HTTP chunked; tidak ada salinan ZIP sementara yang ditulis ke disk. Subfolder kosong tidak disertakan.
 
 - Laptop dan HP harus tersambung ke **Wi-Fi/jaringan yang sama**.
 - Saat pertama dipakai, Windows Firewall bisa menanyakan izin untuk ARCHYT: pilih **Jaringan pribadi** agar HP bisa
@@ -348,7 +350,8 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
   Store milik Windows, dan berkas status Steam (`appmanifest_*.acf`); isi berkas tidak dibuka dan tidak ada yang dikirim.
 - **Wi-Fi dan Bluetooth.** Daftar jaringan dan perangkat dibaca dari Windows saat menunya dibuka dan tidak disimpan.
 - **Kirim ke HP.** Selama sesi Kirim, ARCHYT membuka server web kecil sementara di alamat jaringan lokal laptop (port
-  acak, tautan berisi kode acak). Hanya berkas yang Anda taruh yang bisa diunduh, hanya dari perangkat di jaringan
+  acak, tautan berisi kode acak). Hanya berkas yang Anda taruh atau file di folder yang Anda jatuhkan bisa diunduh; folder
+  disusun sebagai ZIP streamed di memori buffer kecil dan tidak disalin ke arsip sementara di disk. Hanya dari perangkat di jaringan
   lokal, dan servernya mati saat sesi berakhir. Tidak ada yang lewat internet atau server luar.
 - **Kalender.** Kartu kalender di tab Timer membaca judul dan jam acara satu tanggal dari Kalender Windows (hanya baca)
   saat kartu itu terlihat; tidak ada yang disimpan atau dikirim.

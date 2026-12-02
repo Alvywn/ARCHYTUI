@@ -34,6 +34,7 @@ const EN: &[(&str, &str)] = &[
     ("Bluetooth mati. Aktifkan di Windows Settings.", "Bluetooth is off. Turn it on in Windows Settings."),
     ("Status Bluetooth tidak tersedia. Periksa Windows Settings.", "Bluetooth status is unavailable. Check Windows Settings."),
     ("Tidak ada perangkat atau daftar tidak tersedia", "No devices found or the device list is unavailable"),
+    ("berkas di ZIP", "files in ZIP"),
     ("Buka URL", "Open URL"),
     ("Susun Jendela ke Kiri", "Snap Window Left"),
     ("Susun Jendela ke Kanan", "Snap Window Right"),

@@ -573,19 +573,14 @@ impl Notch {
                         .surface_from_bgra(px as u32, px as u32, &bmp)
                         .ok()
                 });
-                let names = paths
-                    .iter()
-                    .filter_map(|p| {
-                        std::path::Path::new(p)
-                            .file_name()
-                            .map(|n| n.to_string_lossy().to_string())
-                    })
-                    .collect();
-                let total = paths
-                    .iter()
-                    .filter_map(|p| std::fs::metadata(p).ok())
-                    .map(|m| m.len())
-                    .sum();
+                let names = server.transfers.iter().map(|t| {
+                    if let Some(count) = t.folder_files {
+                        format!("{} · {count} {}", t.display_name, crate::prefs::tr("berkas di ZIP"))
+                    } else {
+                        t.display_name.clone()
+                    }
+                }).collect();
+                let total = server.transfers.iter().fold(0u64, |n, t| n.saturating_add(t.size));
                 self.send = Some(SendSess {
                     server,
                     qr,

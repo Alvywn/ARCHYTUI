@@ -51,18 +51,35 @@ pub fn human_size(b: u64, en: bool) -> String {
     format!("{s} {unit}")
 }
 
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct PageItem {
+    pub name: String,
+    pub size: u64,
+    pub folder_files: Option<usize>,
+}
+
 pub fn page(token: &str, files: &[(String, u64)], en: bool) -> String {
+    let items: Vec<PageItem> = files.iter().map(|(name, size)| PageItem { name: name.clone(), size: *size, folder_files: None }).collect();
+    page_items(token, &items, en)
+}
+
+pub fn page_items(token: &str, files: &[PageItem], en: bool) -> String {
     let (title, hint, dl) = if en {
         ("Sent from ARCHYT", "Tap a file to save it to this phone.", "Download")
     } else {
         ("Dikirim dari ARCHYT", "Ketuk berkas untuk menyimpannya ke HP ini.", "Unduh")
     };
     let mut rows = String::new();
-    for (i, (name, size)) in files.iter().enumerate() {
+    for (i, item) in files.iter().enumerate() {
+        let detail = match (item.folder_files, en) {
+            (Some(n), true) => format!("ZIP · {n} files"),
+            (Some(n), false) => format!("ZIP · {n} berkas"),
+            (None, _) => human_size(item.size, en),
+        };
         rows.push_str(&format!(
             "<a class=\"f\" href=\"/{token}/f/{i}\" download><span class=\"n\">{}</span><span class=\"s\">{}</span><span class=\"b\">{dl}</span></a>\n",
-            escape_html(name),
-            human_size(*size, en)
+            escape_html(&item.name),
+            escape_html(&detail)
         ));
     }
     format!(
@@ -108,6 +125,12 @@ mod tests {
         let html = page("tok", &[("<x>.pdf".into(), 1_234_567)], false);
         assert!(html.contains("&lt;x&gt;.pdf") && html.contains("/tok/f/0") && html.contains("1,2 MB"));
         assert!(!html.contains("<script"), "tanpa skrip");
+    }
+
+    #[test]
+    fn folder_download_row_shows_zip_and_file_count() {
+        let html = page_items("tok", &[PageItem { name: "资料.zip".into(), size: 100, folder_files: Some(7) }], false);
+        assert!(html.contains("资料.zip") && html.contains("ZIP · 7 berkas"));
     }
 
     #[test]
