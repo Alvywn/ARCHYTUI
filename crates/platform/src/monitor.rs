@@ -1,10 +1,13 @@
 use nacre_core::monitor::{self, MonitorRect};
-use windows::Win32::Foundation::{LPARAM, RECT};
+use windows::Win32::Foundation::{HWND, LPARAM, RECT};
 use windows::Win32::Graphics::Gdi::{
     EnumDisplayMonitors, GetMonitorInfoW, HDC, HMONITOR, MONITORINFOEXW,
 };
 use windows::Win32::UI::HiDpi::{GetDpiForMonitor, MDT_EFFECTIVE_DPI};
-use windows::Win32::UI::WindowsAndMessaging::MONITORINFOF_PRIMARY;
+use windows::Win32::UI::WindowsAndMessaging::{
+    EnumWindows, GetWindowRect, GetWindowThreadProcessId, IsIconic, IsWindowVisible, SetWindowPos,
+    MONITORINFOF_PRIMARY, SWP_NOACTIVATE, SWP_NOOWNERZORDER, SWP_NOZORDER,
+};
 use windows_core::BOOL;
 
 #[derive(Clone, Debug)]
@@ -89,4 +92,93 @@ pub fn for_point(point: (i32, i32)) -> Option<Monitor> {
     let monitors = enumerate();
     let bounds: Vec<_> = monitors.iter().map(|m| (m.rect, m.primary)).collect();
     monitor::select_for_point(&bounds, point).and_then(|index| monitors.into_iter().nth(index))
+}
+
+struct WindowRecovery<'a> {
+    pid: u32,
+    monitors: &'a [Monitor],
+    monitor_rects: Vec<MonitorRect>,
+    moved: usize,
+}
+
+unsafe extern "system" fn recover_window(hwnd: HWND, data: LPARAM) -> BOOL {
+    if data.0 == 0 {
+        return BOOL(0);
+    }
+    // SAFETY: `data` points to WindowRecovery borrowed by recover_offscreen_windows;
+    // EnumWindows calls this function synchronously before the borrow ends.
+    let recovery = unsafe { &mut *(data.0 as *mut WindowRecovery<'_>) };
+    // SAFETY: hwnd is a live top-level handle supplied by EnumWindows.
+    let visible = unsafe { IsWindowVisible(hwnd) }.as_bool();
+    // SAFETY: hwnd is a live top-level handle supplied by EnumWindows.
+    let iconic = unsafe { IsIconic(hwnd) }.as_bool();
+    if !visible || iconic {
+        return BOOL(1);
+    }
+
+    let mut pid = 0;
+    // SAFETY: a valid pointer to writable process-id storage is supplied.
+    unsafe { GetWindowThreadProcessId(hwnd, Some(&mut pid)) };
+    if pid != recovery.pid {
+        return BOOL(1);
+    }
+
+    let mut bounds = RECT::default();
+    // SAFETY: hwnd is provided by EnumWindows and bounds is writable.
+    if unsafe { GetWindowRect(hwnd, &mut bounds) }.is_err() {
+        return BOOL(1);
+    }
+    let window = rect(bounds);
+    if monitor::has_visible_area(window, &recovery.monitor_rects, 48) {
+        return BOOL(1);
+    }
+
+    let Some(target) = recovery
+        .monitors
+        .iter()
+        .find(|m| m.primary)
+        .or_else(|| recovery.monitors.first())
+    else {
+        return BOOL(1);
+    };
+    let area = if target.work_area.is_valid() { target.work_area } else { target.rect };
+    let Some(visible) = monitor::clamp_to_work_area(window, area) else {
+        return BOOL(1);
+    };
+    // SAFETY: hwnd is an enumerated top-level window owned by this process; geometry is clamped
+    // to a currently connected monitor, and flags preserve activation and z-order.
+    if unsafe {
+        SetWindowPos(
+            hwnd,
+            None,
+            visible.left,
+            visible.top,
+            visible.right - visible.left,
+            visible.bottom - visible.top,
+            SWP_NOACTIVATE | SWP_NOZORDER | SWP_NOOWNERZORDER,
+        )
+    }
+    .is_ok()
+    {
+        recovery.moved += 1;
+    }
+    BOOL(1)
+}
+
+/// Moves visible ARCHYT windows back onto the primary display when no monitor has enough of them visible.
+pub fn recover_offscreen_windows() -> usize {
+    let monitors = enumerate();
+    if monitors.is_empty() {
+        return 0;
+    }
+    let mut recovery = WindowRecovery {
+        pid: std::process::id(),
+        monitors: &monitors,
+        monitor_rects: monitors.iter().map(|m| m.rect).collect(),
+        moved: 0,
+    };
+    let data = LPARAM(&mut recovery as *mut WindowRecovery<'_> as isize);
+    // SAFETY: the callback uses `recovery` synchronously during EnumWindows and does not retain its pointer.
+    let _ = unsafe { EnumWindows(Some(recover_window), data) };
+    recovery.moved
 }

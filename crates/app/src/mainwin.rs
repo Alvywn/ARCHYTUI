@@ -1,6 +1,6 @@
 use crate::{paths, single_instance};
 use nacre_platform::shell::taskbar;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -13,8 +13,11 @@ pub const WM_TRAY: u32 = WM_APP + 1;
 const ID_TOGGLE_TASKBAR: usize = 1;
 pub const ID_QUIT: usize = 2;
 const TIMER_EXIT: usize = 1;
+const TIMER_MONITOR_RECONCILE: usize = 2;
+const WM_MONITOR_RECONCILE: u32 = WM_APP + 241;
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
+static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 
 pub fn create() -> windows::core::Result<HWND> {
     unsafe {
@@ -22,15 +25,52 @@ pub fn create() -> windows::core::Result<HWND> {
         let class = w!("NacreMain");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi, lpszClassName: class, ..Default::default() });
         TASKBAR_CREATED.store(RegisterWindowMessageW(w!("TaskbarCreated")), Ordering::Relaxed);
-        CreateWindowExW(
+        let hwnd = CreateWindowExW(
             WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             class,
             w!("ARCHYT"),
             WS_POPUP,
             0, 0, 0, 0,
             None, None, Some(hi), None,
-        )
+        )?;
+        MAIN_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
+        Ok(hwnd)
     }
+}
+
+pub fn notify_monitor_change() {
+    let raw = MAIN_HWND.load(Ordering::Relaxed);
+    if raw == 0 {
+        return;
+    }
+    // SAFETY: MAIN_HWND is set by create() and cleared when its window is destroyed.
+    unsafe {
+        let _ = PostMessageW(Some(HWND(raw as *mut _)), WM_MONITOR_RECONCILE, WPARAM(0), LPARAM(0));
+    }
+}
+
+fn debounce_monitor_reconcile(hwnd: HWND) {
+    // SAFETY: hwnd is the live main window currently handling a Windows message.
+    unsafe {
+        let _ = SetTimer(Some(hwnd), TIMER_MONITOR_RECONCILE, 750, None);
+    }
+}
+
+fn reconcile_monitors() {
+    let monitors = nacre_platform::monitor::enumerate();
+    if monitors.is_empty() {
+        nacre_platform::log::line("monitor", "enumerasi kosong; lewati pemulihan posisi");
+        return;
+    }
+    let moved = nacre_platform::monitor::recover_offscreen_windows();
+    crate::dock::request_appbar_resync();
+    if taskbar::is_hidden() {
+        taskbar::reassert();
+    }
+    nacre_platform::log::line(
+        "monitor",
+        &format!("konfigurasi stabil: {} layar, {} jendela dipulihkan", monitors.len(), moved),
+    );
 }
 
 pub fn set_exit_timer(hwnd: HWND, seconds: u32) {
@@ -132,6 +172,21 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         return LRESULT(0);
     }
     match msg {
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            debounce_monitor_reconcile(hwnd);
+            // SAFETY: hwnd and the message parameters are from this window's system message dispatch.
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_MONITOR_RECONCILE => {
+            debounce_monitor_reconcile(hwnd);
+            LRESULT(0)
+        }
+        WM_TIMER if wp.0 == TIMER_MONITOR_RECONCILE => {
+            // SAFETY: hwnd is the live main window and this timer id belongs to it.
+            let _ = KillTimer(Some(hwnd), TIMER_MONITOR_RECONCILE);
+            reconcile_monitors();
+            LRESULT(0)
+        }
         crate::prefs::WM_PREFS => {
             apply_autostart();
             if TAKEOVER_ALLOWED.load(Ordering::Relaxed) {
@@ -180,6 +235,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_DESTROY => {
+            MAIN_HWND.store(0, Ordering::Relaxed);
             crate::fx::restore_all();
             taskbar::restore();
             remove_tray(hwnd);

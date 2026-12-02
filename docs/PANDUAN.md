@@ -383,6 +383,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - Fokus, Hotspot, dan Mode Pesawat di Quick Panel hanya membuka halaman pengaturan Windows yang sesuai.
 - Isi menu klasik yang diisi "malas" oleh app (misalnya daftar berkas terbaru) tidak tampil di Rail.
 - "Paksa Keluar" membuka Task Manager.
+- Setelah Windows melaporkan perubahan layar atau skala pada Rail, Visor, HUD, atau widget, jendela ARCHYT yang hampir seluruhnya di luar semua layar tersambung dipindahkan ke area kerja monitor utama.
 - Diuji pada Windows 11 dengan satu layar utama.
 - Safe mode tidak memuat Quick Panel, Quick Search, Scene, Widgets, dan overlay opsional lain. Reset layout baru diterapkan setelah ARCHYT dimulai ulang.
 

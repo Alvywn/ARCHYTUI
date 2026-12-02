@@ -1404,6 +1404,11 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
 
 unsafe extern "system" fn widget_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            crate::mainwin::notify_monitor_change();
+            // SAFETY: hwnd and message parameters are the current system dispatch values for this widget.
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_WINDOWPOSCHANGING => {
             let p = lp.0 as *mut WINDOWPOS;

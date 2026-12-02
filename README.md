@@ -58,6 +58,8 @@ It is one small native program: no Electron, no web view, no background services
   layouts after creating backups; inspect recent logs and copy a diagnostics report.
 - **Safe mode**: start with `archyt.exe --safe-mode` to load the Deck, Visor and Rail without Scene, window effects or
   global hooks. The Windows taskbar stays visible.
+- **Display recovery**: after Windows reports a display change or a DPI change to a supported control window, visible
+  ARCHYT windows left mostly off-screen are moved back onto the primary display.
 
 ### 🆕 New in 0.4.1
 

@@ -1877,6 +1877,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             timer(hwnd, TIMER_RECONF, 500);
+            crate::mainwin::notify_monitor_change();
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_SETTINGCHANGE | WM_POWERBROADCAST => {

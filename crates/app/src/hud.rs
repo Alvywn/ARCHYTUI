@@ -130,7 +130,7 @@ impl Hud {
             unsafe extern "system" fn ctl_proc(h: HWND, m: u32, w: WPARAM, l: LPARAM) -> LRESULT {
                 match m {
                     WM_VOLUME | WM_BRIGHT | HUD_MOUSE | WM_TIMER | STRIP_L_ENTER | STRIP_L_LEAVE | STRIP_R_ENTER
-                    | STRIP_R_LEAVE | WM_DISPLAYCHANGE | crate::prefs::WM_PREFS => {
+                    | STRIP_R_LEAVE | WM_DISPLAYCHANGE | WM_DPICHANGED | crate::prefs::WM_PREFS => {
                         let p = GetWindowLongPtrW(h, GWLP_USERDATA) as *mut Hud;
                         if !p.is_null() {
                             (*p).on_message(m, w, l);
@@ -502,7 +502,9 @@ impl Hud {
                     _ => {}
                 }
             }
-            WM_DISPLAYCHANGE => {}
+            WM_DISPLAYCHANGE | WM_DPICHANGED => {
+                crate::mainwin::notify_monitor_change();
+            }
             crate::prefs::WM_PREFS => {
                 let p = crate::prefs::glass((10.0, 10.0), 22.0 * self.dpi, crate::prefs::Role::Dark);
                 for b in self.bars.iter_mut() {

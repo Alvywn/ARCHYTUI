@@ -42,6 +42,6 @@ Inventory and implementation plan recorded before changing source code. ARCHYT c
 
 ## Deferred work
 
-- 4b: debounce `WM_DISPLAYCHANGE` / `WM_DPICHANGED` and reconfigure without hidden/off-screen windows.
+- 4b (implemented): the hidden main window debounces display/DPI notifications for 750 ms. Dock and Visor keep their own 500 ms layout timers and notify the main window; HUD and floating widgets also forward their DPI/display notifications. After the debounce, ARCHYT refreshes monitor data, resyncs the Deck appbar and Windows taskbars, then moves visible windows with less than 48×48 pixels visible on any connected monitor onto the primary monitor work area. Enumeration and position failures are handled safely; the number of moved windows is written to `archyt.log`.
 - 4c–4f: monitor selection and placement for Rail, Deck, Visor, widgets, HUD, Quick Search and Scene, plus unplug fallback and guard recovery validation.
 - Manual scenarios (one display, two displays at 100%/150%, unplug, sleep/resume) require Windows hardware/UI testing and are not claimed as tested here.

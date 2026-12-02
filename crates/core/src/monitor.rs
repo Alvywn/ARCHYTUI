@@ -25,6 +25,26 @@ pub fn select_for_point(monitors: &[(MonitorRect, bool)], point: (i32, i32)) -> 
         .or_else(|| (!monitors.is_empty()).then_some(0))
 }
 
+/// Returns whether at least `min_visible` pixels in both dimensions remain on a monitor.
+pub fn has_visible_area(window: MonitorRect, monitors: &[MonitorRect], min_visible: i32) -> bool {
+    if !window.is_valid() {
+        return false;
+    }
+    let min_visible = i64::from(min_visible.max(1));
+    let window_w = i64::from(window.right) - i64::from(window.left);
+    let window_h = i64::from(window.bottom) - i64::from(window.top);
+    let required_w = min_visible.min(window_w);
+    let required_h = min_visible.min(window_h);
+    monitors.iter().any(|monitor| {
+        if !monitor.is_valid() {
+            return false;
+        }
+        let visible_w = (i64::from(window.right.min(monitor.right)) - i64::from(window.left.max(monitor.left))).max(0);
+        let visible_h = (i64::from(window.bottom.min(monitor.bottom)) - i64::from(window.top.max(monitor.top))).max(0);
+        visible_w >= required_w && visible_h >= required_h
+    })
+}
+
 /// Clamps a window into a work area, shrinking it if it is larger than that area.
 pub fn clamp_to_work_area(window: MonitorRect, work: MonitorRect) -> Option<MonitorRect> {
     if !window.is_valid() || !work.is_valid() {
@@ -78,6 +98,16 @@ mod tests {
         assert_eq!(select_for_point(&monitors, (9000, 9000)), Some(1));
         assert_eq!(select_for_point(&[(LEFT, false)], (9000, 9000)), Some(0));
         assert_eq!(select_for_point(&[], (9000, 9000)), None);
+    }
+
+    #[test]
+    fn detects_windows_that_are_effectively_offscreen() {
+        let right = MonitorRect { left: 0, top: 0, right: 1920, bottom: 1080 };
+        let sliver = MonitorRect { left: -470, top: 100, right: -400, bottom: 180 };
+        let mostly_offscreen = MonitorRect { left: -450, top: 100, right: 50, bottom: 600 };
+        assert!(!has_visible_area(sliver, &[right], 48));
+        assert!(has_visible_area(mostly_offscreen, &[right], 48));
+        assert!(!has_visible_area(mostly_offscreen, &[], 48));
     }
 
     #[test]
