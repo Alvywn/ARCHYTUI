@@ -1,4 +1,5 @@
 pub mod appcat;
+pub mod bundle;
 pub mod clipboard;
 pub mod controls;
 pub mod dock;

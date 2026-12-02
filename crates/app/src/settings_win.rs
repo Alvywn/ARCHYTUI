@@ -167,6 +167,8 @@ enum Action {
     RecoveryReset,
     RecoveryCopy,
     RecoveryOpenFolder,
+    SettingsExport,
+    SettingsImport,
     MonitorScope(nacre_core::settings::MonitorScope),
     MonitorNext,
     DockMonitor(nacre_core::settings::DockMonitorMode),
@@ -1950,6 +1952,17 @@ impl Win {
                         Some(prefs::tr("Pemulihan")),
                         vec![
                             RowDef::Pick(
+                                prefs::tr("Ekspor setelan…"),
+                                prefs::tr("Ekspor").to_string(),
+                                Action::SettingsExport,
+                            ),
+                            RowDef::Pick(
+                                prefs::tr("Impor setelan…"),
+                                prefs::tr("Impor").to_string(),
+                                Action::SettingsImport,
+                            ),
+                            RowDef::Note(prefs::tr("Impor mempertahankan pilihan privasi lokal dan membuat backup file sebelum menerapkan perubahan.").to_string()),
+                            RowDef::Pick(
                                 prefs::tr("Pulihkan jendela dan taskbar"),
                                 prefs::tr("Pulihkan").to_string(),
                                 Action::RecoveryRestore,
@@ -2830,6 +2843,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         crate::recovery::restore_runtime();
                     }
                 }
+                Some(Action::SettingsExport) => crate::settings_bundle::export(hwnd),
+                Some(Action::SettingsImport) => crate::settings_bundle::import(hwnd),
                 Some(Action::RecoveryReset) => {
                     let body = HSTRING::from(prefs::tr(
                         "Reset akan membuat backup dan menghapus tiga file layout. Lanjutkan?",

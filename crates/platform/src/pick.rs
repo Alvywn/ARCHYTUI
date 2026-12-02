@@ -3,8 +3,8 @@ use windows::Win32::Foundation::HWND;
 use windows::Win32::System::Com::{CoCreateInstance, IPersistFile, CLSCTX_INPROC_SERVER, STGM_READ};
 use windows::Win32::UI::Shell::Common::COMDLG_FILTERSPEC;
 use windows::Win32::UI::Shell::{
-    FileOpenDialog, IFileOpenDialog, IShellLinkW, ShellLink, FOS_FILEMUSTEXIST, FOS_FORCEFILESYSTEM, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS,
-    SIGDN_FILESYSPATH,
+    FileOpenDialog, FileSaveDialog, IFileOpenDialog, IFileSaveDialog, IShellLinkW, ShellLink, FOS_FILEMUSTEXIST,
+    FOS_FORCEFILESYSTEM, FOS_OVERWRITEPROMPT, FOS_PATHMUSTEXIST, FOS_PICKFOLDERS, SIGDN_FILESYSPATH,
 };
 
 pub fn folder(title: &str) -> Option<String> {
@@ -40,6 +40,30 @@ pub fn open_file(title: &str, filters: &[(&str, &str)]) -> Option<String> {
         let s = name.to_string().ok();
         windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
         s
+    }
+}
+
+pub fn save_file(title: &str, filename: &str, extension: &str, filters: &[(&str, &str)]) -> Option<String> {
+    unsafe {
+        // SAFETY: The dialog is a Windows COM object and all pointers passed below remain valid for each call.
+        let dlg: IFileSaveDialog = CoCreateInstance(&FileSaveDialog, None, CLSCTX_INPROC_SERVER).ok()?;
+        let opts = dlg.GetOptions().ok()?;
+        dlg.SetOptions(opts | FOS_OVERWRITEPROMPT | FOS_PATHMUSTEXIST | FOS_FORCEFILESYSTEM).ok()?;
+        let _ = dlg.SetTitle(&HSTRING::from(title));
+        let _ = dlg.SetFileName(&HSTRING::from(filename));
+        let _ = dlg.SetDefaultExtension(&HSTRING::from(extension));
+        let owned: Vec<(HSTRING, HSTRING)> = filters.iter().map(|(n, p)| (HSTRING::from(*n), HSTRING::from(*p))).collect();
+        let specs: Vec<COMDLG_FILTERSPEC> =
+            owned.iter().map(|(n, p)| COMDLG_FILTERSPEC { pszName: PCWSTR(n.as_ptr()), pszSpec: PCWSTR(p.as_ptr()) }).collect();
+        if !specs.is_empty() {
+            let _ = dlg.SetFileTypes(&specs);
+        }
+        dlg.Show(Some(HWND::default())).ok()?;
+        let item = dlg.GetResult().ok()?;
+        let name = item.GetDisplayName(SIGDN_FILESYSPATH).ok()?;
+        let path = name.to_string().ok();
+        windows::Win32::System::Com::CoTaskMemFree(Some(name.0 as *const _));
+        path
     }
 }
 

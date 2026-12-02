@@ -302,13 +302,16 @@ Jendela Pengaturan ARCHYT bergaya panel pengaturan modern: sidebar berikon warna
 | **Scene** | Semua pengaturan Scene |
 | **Screen Corners** | Aksi untuk empat screen corner |
 | **Quick Search** | Riwayat Papan Klip |
-| **Pemulihan** | Pulihkan jendela/taskbar/ikon desktop, reset layout dengan backup, dan diagnosis log |
+| **Pemulihan** | Ekspor/impor setelan, pulihkan jendela/taskbar/ikon desktop, reset layout dengan backup, dan diagnosis log |
 
-Semua perubahan langsung berlaku. Berkas konfigurasi ada di folder `%APPDATA%\ARCHYT`:
+Perubahan setelan langsung berlaku; perubahan layout dari impor perlu restart ARCHYT. Di **Pengaturan → Pemulihan**, pilih **Ekspor setelan…** untuk membuat satu file `.archyt`, atau **Impor setelan…** untuk memvalidasi dan meninjau file sebelum diterapkan. Impor membuat file `*.bak` sebelum mengganti file yang ada, mempertahankan pilihan privasi/jaringan di perangkat ini, dan meminta konfirmasi tambahan bila bundle berisi path program untuk Rail. File bundle dibatasi 8 MiB; path program tidak dieksekusi saat impor.
+
+Berkas konfigurasi ada di folder `%APPDATA%\ARCHYT`:
 
 | Berkas | Isi |
 |---|---|
 | `settings.cfg` | Pengaturan (teks `kunci=nilai`) |
+| `*.archyt` | Bundle ekspor/impor yang dipilih sendiri; bukan file runtime |
 | `pins.txt` | App yang disematkan di Deck |
 | `widgets.txt` | Posisi widget dan nama perangkat monitor; format lama tanpa nama perangkat tetap dibaca |
 | `icons.txt` dan folder `icons\` | Ikon kustom |

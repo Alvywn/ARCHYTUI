@@ -55,13 +55,14 @@ It is one small native program: no Electron, no web view, no background services
 ### Unreleased
 
 - **Recovery tools**: restore parked windows, the Windows taskbar and desktop icons; reset Deck, Quick Panel and widget
-  layouts after creating backups; inspect recent logs and copy a diagnostics report.
+  layouts after creating backups; inspect recent logs, copy a diagnostics report, and export/import settings bundles.
 - **Safe mode**: start with `archyt.exe --safe-mode` to load the Deck, Visor and Rail without Scene, window effects or
   global hooks. The Windows taskbar stays visible.
 - **Display recovery**: after Windows reports a display change or a DPI change to a supported control window, visible
   ARCHYT windows left mostly off-screen are moved back onto the primary display.
 - **Window snapping**: Screen Corners and Quick Search can place the active window left, right, maximized to the monitor work area, or centered. Quick Search opens typed URLs only for `http`, `https` and `mailto` schemes.
 - **Clipboard history**: pin and search copied text; image previews are optional and memory-only. Saving pinned text to disk is a separate opt-in, off by default.
+- **Settings bundles**: export and import configuration from *Settings → Recovery* with versioned `.archyt` files, validation, a preview, local privacy preservation, and `*.bak` backups.
 
 ### 🆕 New in 0.4.1
 
@@ -119,7 +120,7 @@ Every part of ARCHYT is independent. Keep only the pieces you like:
 | Windows taskbar | *Settings → General → Hide the Windows taskbar* (turn off to keep your taskbar) |
 | Window animations | *Settings → General → Window animations* |
 | Recent apps in the Deck | *Settings → Deck → Recent apps* |
-| Recovery tools | *Settings → Recovery* |
+| Recovery and settings export/import | *Settings → Recovery* |
 | GitHub update checks | Settings → General → About (off by default) |
 | Send to phone | *Settings → Visor → Activity → Send to phone over QR* |
 
@@ -357,6 +358,7 @@ Everything ARCHYT knows stays on your PC, in `%APPDATA%\ARCHYT`.
   you dropped. It stops when you click Done, after 15 idle minutes, or when ARCHYT quits.
 - **Read‑only, on demand**: saved Wi‑Fi network names and signal strength, Bluetooth devices, calendar events, download
   progress (file names and sizes only), and which apps use the microphone / camera. ARCHYT never reads your location.
+- **Settings bundles** stay on your PC. Export omits clipboard data, notes, logs, window recovery markers, device-specific monitor selection, and network/privacy consent. Import validates each value, asks before applying, asks again before importing Rail program paths, and keeps the device's network/privacy choices.
 - **Clipboard history** is optional. Unpinned text stays in memory for 8 hours; pins stay until unpinned or cleared. Saving pins as plain text requires a separate opt-in and confirmation, off by default. Optional image previews stay in memory only (up to 10 thumbnails) and are removed when ARCHYT exits. Password-manager clipboard entries remain excluded.
 - A keyboard hook is used **only** to catch `Alt+Tab` while Scene is on. Keystrokes are never logged or sent.
 - Release builds are checked so that they contain no paths or user names from the developer’s PC.

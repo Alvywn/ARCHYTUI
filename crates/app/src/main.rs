@@ -6,6 +6,7 @@ mod fx;
 mod hud;
 mod prefs;
 mod recovery;
+mod settings_bundle;
 mod settings_win;
 mod services;
 mod notch;

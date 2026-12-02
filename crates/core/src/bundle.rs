@@ -1,0 +1,720 @@
+use crate::settings::Settings;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt;
+
+pub const MAX_BUNDLE_BYTES: usize = 8 * 1024 * 1024;
+const MAX_SECTIONS: usize = 16;
+const MAX_SECTION_NAME: usize = 64;
+const MAX_LINE_BYTES: usize = 4096;
+const MAX_SECTION_BYTES: usize = MAX_BUNDLE_BYTES / 2;
+const MAX_SETTING_KEY: usize = 128;
+const MAX_SETTING_VALUE: usize = 4096;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleType {
+    Settings,
+    Theme,
+    Iconpack,
+}
+
+impl BundleType {
+    fn key(self) -> &'static str {
+        match self {
+            Self::Settings => "settings",
+            Self::Theme => "theme",
+            Self::Iconpack => "iconpack",
+        }
+    }
+
+    fn parse(value: &str) -> Option<Self> {
+        match value {
+            "settings" => Some(Self::Settings),
+            "theme" => Some(Self::Theme),
+            "iconpack" => Some(Self::Iconpack),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BundleSection {
+    pub name: String,
+    pub body: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Bundle {
+    pub bundle_type: BundleType,
+    pub sections: Vec<BundleSection>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum BundleError {
+    Empty,
+    TooLarge,
+    InvalidUtf8,
+    InvalidHeader,
+    UnsupportedVersion,
+    InvalidType,
+    InvalidSyntax,
+    InvalidCharacter,
+    TooManySections,
+    SectionTooLong,
+    DuplicateSection,
+    DuplicateKey,
+    MissingSection,
+    InvalidSetting,
+    InvalidLayout,
+    InvalidWidget,
+    InvalidAction,
+    UnsafeProgramPath,
+}
+
+impl fmt::Display for BundleError {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Empty => "bundle kosong",
+            Self::TooLarge => "bundle melebihi batas 8 MiB",
+            Self::InvalidUtf8 => "bundle bukan UTF-8 yang valid",
+            Self::InvalidHeader => "header bundle tidak valid",
+            Self::UnsupportedVersion => "versi bundle lebih baru atau tidak dikenal",
+            Self::InvalidType => "jenis bundle tidak dikenal",
+            Self::InvalidSyntax => "sintaks bundle tidak valid",
+            Self::InvalidCharacter => "bundle berisi karakter terlarang",
+            Self::TooManySections => "jumlah bagian bundle melewati batas",
+            Self::SectionTooLong => "nama, kunci, nilai, atau baris terlalu panjang",
+            Self::DuplicateSection => "nama bagian bundle ganda",
+            Self::DuplicateKey => "kunci setelan ganda",
+            Self::MissingSection => "bagian wajib tidak ditemukan",
+            Self::InvalidSetting => "nilai setelan tidak sesuai skema",
+            Self::InvalidLayout => "format layout Quick Panel tidak valid",
+            Self::InvalidWidget => "format posisi widget tidak valid",
+            Self::InvalidAction => "format shortcut Quick Search tidak valid",
+            Self::UnsafeProgramPath => "path program tidak aman untuk diimpor",
+        })
+    }
+}
+
+impl std::error::Error for BundleError {}
+
+pub fn parse_bundle(bytes: &[u8]) -> Result<Bundle, BundleError> {
+    if bytes.is_empty() {
+        return Err(BundleError::Empty);
+    }
+    if bytes.len() > MAX_BUNDLE_BYTES {
+        return Err(BundleError::TooLarge);
+    }
+    let text = std::str::from_utf8(bytes).map_err(|_| BundleError::InvalidUtf8)?;
+    if text.starts_with('\u{feff}') {
+        return Err(BundleError::InvalidHeader);
+    }
+    let mut lines = text.lines();
+    let header = lines.next().ok_or(BundleError::InvalidHeader)?;
+    if header != "ARCHYT-BUNDLE 1" {
+        return Err(if header.starts_with("ARCHYT-BUNDLE ") {
+            BundleError::UnsupportedVersion
+        } else {
+            BundleError::InvalidHeader
+        });
+    }
+    let type_line = lines.next().ok_or(BundleError::InvalidType)?;
+    let bundle_type = BundleType::parse(
+        type_line
+            .strip_prefix("type=")
+            .ok_or(BundleError::InvalidType)?,
+    )
+    .ok_or(BundleError::InvalidType)?;
+
+    let mut sections: Vec<BundleSection> = Vec::new();
+    let mut current: Option<usize> = None;
+    let mut names = HashSet::new();
+    for line in lines {
+        if line.is_empty() && sections.is_empty() {
+            continue;
+        }
+        if line.starts_with('[') {
+            let Some(name) = line.strip_prefix('[').and_then(|s| s.strip_suffix(']')) else {
+                return Err(BundleError::InvalidSyntax);
+            };
+            if name.is_empty()
+                || name.len() > MAX_SECTION_NAME
+                || !name
+                    .bytes()
+                    .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b"._-".contains(&b))
+            {
+                return Err(BundleError::InvalidSyntax);
+            }
+            if !names.insert(name.to_string()) {
+                return Err(BundleError::DuplicateSection);
+            }
+            if sections.len() >= MAX_SECTIONS {
+                return Err(BundleError::TooManySections);
+            }
+            sections.push(BundleSection {
+                name: name.to_string(),
+                body: String::new(),
+            });
+            current = Some(sections.len() - 1);
+            continue;
+        }
+        let Some(index) = current else {
+            if line.is_empty() {
+                continue;
+            }
+            return Err(BundleError::InvalidSyntax);
+        };
+        if line.len() > MAX_LINE_BYTES {
+            return Err(BundleError::SectionTooLong);
+        }
+        if line.chars().any(|c| c.is_control() && c != '\t') {
+            return Err(BundleError::InvalidCharacter);
+        }
+        if let Some((key, value)) = line.split_once('=') {
+            if key.is_empty() || key.len() > MAX_SETTING_KEY || value.len() > MAX_SETTING_VALUE {
+                return Err(BundleError::SectionTooLong);
+            }
+        }
+        if sections[index].body.len().saturating_add(line.len()) > MAX_SECTION_BYTES {
+            return Err(BundleError::SectionTooLong);
+        }
+        if !sections[index].body.is_empty() {
+            sections[index].body.push('\n');
+        }
+        sections[index].body.push_str(line);
+    }
+    if sections.is_empty() {
+        return Err(BundleError::MissingSection);
+    }
+    Ok(Bundle {
+        bundle_type,
+        sections,
+    })
+}
+
+pub fn encode_bundle(bundle: &Bundle) -> Result<Vec<u8>, BundleError> {
+    let mut text = format!("ARCHYT-BUNDLE 1\ntype={}\n", bundle.bundle_type.key());
+    for section in &bundle.sections {
+        text.push('\n');
+        text.push('[');
+        text.push_str(&section.name);
+        text.push_str("]\n");
+        text.push_str(&section.body);
+        text.push('\n');
+    }
+    let bytes = text.into_bytes();
+    parse_bundle(&bytes)?;
+    Ok(bytes)
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsFiles {
+    pub cc_layout: String,
+    pub widgets: String,
+    pub actions: String,
+    pub pins: String,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SettingsPlan {
+    pub settings: Settings,
+    pub files: BTreeMap<String, String>,
+    pub changed_settings: usize,
+    pub program_paths: usize,
+}
+
+const SETTINGS_KEYS: &[&str] = &[
+    "takeover",
+    "dock",
+    "notch",
+    "blur",
+    "style",
+    "transparency",
+    "theme",
+    "lang",
+    "dock_material",
+    "dock_round",
+    "notch_material",
+    "notch_round",
+    "autostart",
+    "dock_size",
+    "dock_gap",
+    "dock_zoom",
+    "dock_margin",
+    "anim",
+    "refraction",
+    "dock_enabled",
+    "notch_enabled",
+    "notch_hover_open",
+    "win_shadow",
+    "menubar",
+    "menubar_behavior",
+    "clock_24h",
+    "menubar_glass",
+    "menubar_material",
+    "hot_tl",
+    "hot_tr",
+    "hot_bl",
+    "hot_br",
+    "stage",
+    "switcher",
+    "stage_right",
+    "stage_size",
+    "stage_gap",
+    "stage_count",
+    "stage_speed",
+    "stage_desktop_click",
+    "stage_media",
+    "stage_icons",
+    "stage_titles",
+    "hide_desktop_icons",
+    "menubar_style",
+    "dock_plates",
+    "above_fullscreen",
+    "clipboard_history",
+    "clipboard_save_pins",
+    "clipboard_images",
+    "icon_style",
+    "icon_tint",
+    "accent",
+    "icon_variant",
+    "min_effect",
+    "notch_idle",
+    "greet_name",
+    "greet_text",
+    "lyrics_compact",
+    "lyrics_online",
+    "notch_downloads",
+    "notch_send",
+    "mac_shortcuts",
+    "downloads_stack",
+    "recent_apps",
+    "icon_pack",
+    "ui_scale",
+    "notch_island",
+    "widget_style",
+    "battery_pct",
+    "key_osd",
+    "monitor_scope",
+    "selected_monitor",
+    "dock_monitor_mode",
+    "update_check",
+    "update_prompted",
+    "update_last_check",
+    "update_skip_version",
+    "update_last_status",
+];
+
+fn protected_setting(key: &str) -> bool {
+    key.starts_with("update_")
+        || matches!(
+            key,
+            "lyrics_online"
+                | "clipboard_history"
+                | "clipboard_save_pins"
+                | "clipboard_images"
+                | "selected_monitor"
+        )
+}
+
+fn settings_pairs(text: &str) -> Result<BTreeMap<String, String>, BundleError> {
+    let mut pairs = BTreeMap::new();
+    for line in text
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let (key, value) = line.split_once('=').ok_or(BundleError::InvalidSetting)?;
+        if key.len() > MAX_SETTING_KEY || value.len() > MAX_SETTING_VALUE {
+            return Err(BundleError::SectionTooLong);
+        }
+        if SETTINGS_KEYS.contains(&key)
+            && pairs.insert(key.to_string(), value.to_string()).is_some()
+        {
+            return Err(BundleError::DuplicateKey);
+        }
+    }
+    Ok(pairs)
+}
+
+fn canonical_setting(key: &str, value: &str) -> Result<String, BundleError> {
+    let input = format!("{key}={value}\n");
+    let parsed = Settings::parse(&input);
+    let canonical = settings_pairs(&parsed.serialize())?
+        .remove(key)
+        .ok_or(BundleError::InvalidSetting)?;
+    if canonical != value {
+        return Err(BundleError::InvalidSetting);
+    }
+    Ok(canonical)
+}
+
+fn export_settings(settings: &Settings) -> Result<String, BundleError> {
+    let pairs = settings_pairs(&settings.serialize())?;
+    Ok(pairs
+        .into_iter()
+        .filter(|(key, _)| !protected_setting(key))
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n"))
+}
+
+pub fn encode_settings_bundle(
+    settings: &Settings,
+    files: SettingsFiles,
+) -> Result<Vec<u8>, BundleError> {
+    let cc_layout = clean_cc_layout(&files.cc_layout)?;
+    let widgets = clean_widgets(&files.widgets)?;
+    let actions = clean_actions(&files.actions)?;
+    let pins = clean_pins(&files.pins)?.0;
+    encode_bundle(&Bundle {
+        bundle_type: BundleType::Settings,
+        sections: vec![
+            BundleSection {
+                name: "settings".into(),
+                body: export_settings(settings)?,
+            },
+            BundleSection {
+                name: "cc_layout".into(),
+                body: cc_layout,
+            },
+            BundleSection {
+                name: "widgets".into(),
+                body: widgets,
+            },
+            BundleSection {
+                name: "actions".into(),
+                body: actions,
+            },
+            BundleSection {
+                name: "pins".into(),
+                body: pins,
+            },
+        ],
+    })
+}
+
+pub fn plan_settings_import(
+    bundle: &Bundle,
+    current: &Settings,
+) -> Result<SettingsPlan, BundleError> {
+    if bundle.bundle_type != BundleType::Settings {
+        return Err(BundleError::InvalidType);
+    }
+    let section = |name: &str| {
+        bundle
+            .sections
+            .iter()
+            .find(|section| section.name == name)
+            .map(|section| section.body.as_str())
+            .ok_or(BundleError::MissingSection)
+    };
+    if bundle.sections.len() != 5 {
+        return Err(BundleError::InvalidSyntax);
+    }
+    let imported = settings_pairs(section("settings")?)?;
+    let mut merged = settings_pairs(&current.serialize())?;
+    let mut changed_settings = 0;
+    for (key, value) in imported {
+        if !SETTINGS_KEYS.contains(&key.as_str()) || protected_setting(&key) {
+            continue;
+        }
+        let value = canonical_setting(&key, &value)?;
+        if merged.get(&key) != Some(&value) {
+            changed_settings += 1;
+        }
+        merged.insert(key, value);
+    }
+    let settings_text = merged
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let settings = Settings::parse(&settings_text);
+    let cc_layout = clean_cc_layout(section("cc_layout")?)?;
+    let widgets = clean_widgets(section("widgets")?)?;
+    let actions = clean_actions(section("actions")?)?;
+    let (pins, program_paths) = clean_pins(section("pins")?)?;
+    let files = BTreeMap::from([
+        ("settings.cfg".into(), settings.serialize()),
+        ("cc_layout.txt".into(), cc_layout),
+        ("widgets.txt".into(), widgets),
+        ("actions.txt".into(), actions),
+        ("pins.txt".into(), pins),
+    ]);
+    Ok(SettingsPlan {
+        settings,
+        files,
+        changed_settings,
+        program_paths,
+    })
+}
+
+fn clean_cc_layout(text: &str) -> Result<String, BundleError> {
+    if text.len() > MAX_BUNDLE_BYTES / 2 {
+        return Err(BundleError::TooLarge);
+    }
+    let mut kinds = Vec::new();
+    let mut sizes = HashMap::new();
+    for token in text.split(',').map(str::trim).filter(|s| !s.is_empty()) {
+        let mut pieces = token.split(':');
+        let name = pieces.next().unwrap_or_default().trim();
+        let size = pieces.next();
+        if pieces.next().is_some() {
+            return Err(BundleError::InvalidLayout);
+        }
+        let Some(kind) = crate::controls::Kind::parse(name) else {
+            continue;
+        };
+        if !kinds.contains(&kind) {
+            kinds.push(kind);
+        }
+        if let Some(raw_size) = size {
+            let size = crate::controls::Size::parse(raw_size).ok_or(BundleError::InvalidLayout)?;
+            let maximum = kind.max_size();
+            if size.w == 0 || size.h == 0 || size.w > maximum.w || size.h > maximum.h {
+                return Err(BundleError::InvalidLayout);
+            }
+            sizes.insert(kind, size);
+        }
+    }
+    Ok(crate::controls::to_text_sized(&kinds, &sizes))
+}
+
+fn clean_widgets(text: &str) -> Result<String, BundleError> {
+    if text.len() > MAX_BUNDLE_BYTES / 2 {
+        return Err(BundleError::TooLarge);
+    }
+    let mut placed = Vec::new();
+    let mut seen = HashSet::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let mut fields = line.split_whitespace();
+        let name = fields.next().unwrap_or_default();
+        let Some(kind) = crate::widgets::Kind::parse(name) else {
+            continue;
+        };
+        let x = fields
+            .next()
+            .and_then(|v| v.parse::<i32>().ok())
+            .ok_or(BundleError::InvalidWidget)?;
+        let y = fields
+            .next()
+            .and_then(|v| v.parse::<i32>().ok())
+            .ok_or(BundleError::InvalidWidget)?;
+        let monitor = fields.next().unwrap_or_default();
+        if fields.next().is_some()
+            || x.unsigned_abs() > 100_000
+            || y.unsigned_abs() > 100_000
+            || monitor.len() > 128
+            || monitor.chars().any(char::is_control)
+            || !seen.insert((kind, monitor.to_string()))
+        {
+            return Err(BundleError::InvalidWidget);
+        }
+        placed.push(crate::widgets::Placed {
+            kind,
+            x,
+            y,
+            monitor_device: crate::settings::ShortText::new(monitor),
+        });
+        if placed.len() > 256 {
+            return Err(BundleError::InvalidWidget);
+        }
+    }
+    Ok(crate::widgets::to_text(&placed))
+}
+
+fn clean_actions(text: &str) -> Result<String, BundleError> {
+    if text.len() > MAX_BUNDLE_BYTES / 2 {
+        return Err(BundleError::TooLarge);
+    }
+    let mut keys = HashMap::new();
+    for line in text.lines().filter(|line| !line.trim().is_empty()) {
+        let (id, key) = line.split_once('=').ok_or(BundleError::InvalidAction)?;
+        let id = id.trim();
+        let key = key.trim().to_ascii_lowercase();
+        if !crate::spotlight::ACTIONS
+            .iter()
+            .any(|action| action.id == id)
+        {
+            continue;
+        }
+        if key.len() > 6 || !key.bytes().all(|b| b.is_ascii_alphanumeric()) {
+            return Err(BundleError::InvalidAction);
+        }
+        if keys.insert(id.to_string(), key).is_some() {
+            return Err(BundleError::DuplicateKey);
+        }
+    }
+    Ok(crate::spotlight::quick_keys_to_text(&keys))
+}
+
+fn safe_pin_path(path: &str) -> bool {
+    if let Some(app_id) = path.strip_prefix("shell:AppsFolder\\") {
+        return !app_id.is_empty()
+            && !app_id.contains("..")
+            && !app_id.starts_with('\\')
+            && !app_id.ends_with('\\')
+            && app_id
+                .bytes()
+                .all(|b| b.is_ascii_alphanumeric() || b"._-!{}\\".contains(&b));
+    }
+    crate::monitor::validate_program_path(path).is_some()
+}
+
+fn clean_pins(text: &str) -> Result<(String, usize), BundleError> {
+    if text.len() > MAX_BUNDLE_BYTES / 2 {
+        return Err(BundleError::TooLarge);
+    }
+    let mut pins = Vec::new();
+    let mut seen = HashSet::new();
+    for line in text
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let (path, name) = line.split_once('\t').unwrap_or((line, ""));
+        let path = path.trim();
+        let name = name.trim();
+        if path.is_empty()
+            || path.len() > 1024
+            || !safe_pin_path(path)
+            || path.chars().any(char::is_control)
+            || name.len() > 128
+            || name.chars().any(char::is_control)
+        {
+            return Err(BundleError::UnsafeProgramPath);
+        }
+        let normalized = path.to_ascii_lowercase();
+        if seen.insert(normalized) {
+            pins.push((path.to_string(), name.to_string()));
+        }
+        if pins.len() > 256 {
+            return Err(BundleError::UnsafeProgramPath);
+        }
+    }
+    let program_paths = pins.len();
+    Ok((
+        pins.into_iter()
+            .map(|(path, name)| format!("{path}\t{name}"))
+            .collect::<Vec<_>>()
+            .join("\n"),
+        program_paths,
+    ))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn files() -> SettingsFiles {
+        SettingsFiles {
+            cc_layout: "wifi,sound".into(),
+            widgets: "clock 100 200 DISPLAY#1".into(),
+            actions: "note=nn\nunknown=cmd".into(),
+            pins: "C:\\Windows\\explorer.exe\tExplorer".into(),
+        }
+    }
+
+    #[test]
+    fn bundle_round_trip_merges_settings_and_keeps_local_privacy_values() {
+        let mut source = Settings::parse("theme=dark\ndock_size=64\nupdate_check=true\nlyrics_online=false\nclipboard_history=false\nselected_monitor=DISPLAY#2\n");
+        source.update_check = true;
+        let bytes = encode_settings_bundle(&source, files()).unwrap();
+        let parsed = parse_bundle(&bytes).unwrap();
+        let local = Settings {
+            update_check: false,
+            lyrics_online: true,
+            clipboard_history: true,
+            ..Settings::default()
+        };
+        let plan = plan_settings_import(&parsed, &local).unwrap();
+        assert_eq!(plan.settings.theme, source.theme);
+        assert_eq!(plan.settings.dock_size, source.dock_size);
+        assert_eq!(plan.settings.update_check, local.update_check);
+        assert_eq!(plan.settings.lyrics_online, local.lyrics_online);
+        assert_eq!(plan.settings.clipboard_history, local.clipboard_history);
+        assert_eq!(plan.settings.selected_monitor, local.selected_monitor);
+        assert_eq!(plan.changed_settings, 2);
+        assert_eq!(plan.program_paths, 1);
+        assert_eq!(plan.files["actions.txt"], "note=nn");
+        assert_eq!(plan.files["pins.txt"], files().pins);
+    }
+
+    #[test]
+    fn malformed_bundle_inputs_fail_closed() {
+        assert_eq!(parse_bundle(b"").unwrap_err(), BundleError::Empty);
+        assert_eq!(
+            parse_bundle(b"ARCHYT-BUNDLE 1\n").unwrap_err(),
+            BundleError::InvalidType
+        );
+        assert_eq!(
+            parse_bundle(b"ARCHYT-BUNDLE 1\ntype=settings\n").unwrap_err(),
+            BundleError::MissingSection
+        );
+        assert_eq!(
+            parse_bundle(b"ARCHYT-BUNDLE 2\ntype=settings\n[x]\n").unwrap_err(),
+            BundleError::UnsupportedVersion
+        );
+        assert_eq!(
+            parse_bundle(b"ARCHYT-BUNDLE 1\ntype=settings\n[x]\na\n[x]\nb").unwrap_err(),
+            BundleError::DuplicateSection
+        );
+        assert_eq!(
+            parse_bundle(b"ARCHYT-BUNDLE 1\ntype=settings\n[x]\n\xff").unwrap_err(),
+            BundleError::InvalidUtf8
+        );
+        assert_eq!(
+            parse_bundle(b"ARCHYT-BUNDLE 1\ntype=settings\n[x]\nvalue=bad\0value").unwrap_err(),
+            BundleError::InvalidCharacter
+        );
+        assert_eq!(
+            parse_bundle(&vec![b'x'; MAX_BUNDLE_BYTES + 1]).unwrap_err(),
+            BundleError::TooLarge
+        );
+        let mut oversized_section = b"ARCHYT-BUNDLE 1\ntype=settings\n[x]\n".to_vec();
+        let row = vec![b'a'; 3999];
+        while oversized_section.len() < MAX_SECTION_BYTES + 4100 {
+            oversized_section.extend_from_slice(&row);
+            oversized_section.push(b'\n');
+        }
+        assert_eq!(
+            parse_bundle(&oversized_section).unwrap_err(),
+            BundleError::SectionTooLong
+        );
+    }
+
+    #[test]
+    fn unknown_settings_are_ignored_and_known_bad_values_are_rejected() {
+        let mut b =
+            parse_bundle(&encode_settings_bundle(&Settings::default(), files()).unwrap()).unwrap();
+        b.sections[0]
+            .body
+            .push_str("\nfuture_setting=ignored\nprogram_path=C:\\evil.exe");
+        assert!(plan_settings_import(&b, &Settings::default()).is_ok());
+        b.sections[0].body = b.sections[0]
+            .body
+            .replace("dock_size=48", "dock_size=999999");
+        assert_eq!(
+            plan_settings_import(&b, &Settings::default()).unwrap_err(),
+            BundleError::InvalidSetting
+        );
+    }
+
+    #[test]
+    fn duplicate_known_keys_and_unsafe_paths_are_rejected() {
+        let mut b =
+            parse_bundle(&encode_settings_bundle(&Settings::default(), files()).unwrap()).unwrap();
+        b.sections[0].body.push_str("\ntheme=dark\ntheme=light");
+        assert_eq!(
+            plan_settings_import(&b, &Settings::default()).unwrap_err(),
+            BundleError::DuplicateKey
+        );
+        let bad = SettingsFiles {
+            pins: "\\\\server\\evil.exe\tRun".into(),
+            ..files()
+        };
+        assert_eq!(
+            encode_settings_bundle(&Settings::default(), bad).unwrap_err(),
+            BundleError::UnsafeProgramPath
+        );
+    }
+}

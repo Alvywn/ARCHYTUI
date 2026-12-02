@@ -66,6 +66,12 @@ pub fn update_with(save: bool, f: impl FnOnce(&mut Settings)) {
     broadcast();
 }
 
+pub fn replace_imported(settings: Settings) {
+    *CUR.lock().unwrap() = Some(settings);
+    DIRTY.store(false, std::sync::atomic::Ordering::Relaxed);
+    broadcast();
+}
+
 pub fn broadcast() {
     for h in LISTENERS.lock().unwrap().iter() {
         unsafe {
