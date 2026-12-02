@@ -345,4 +345,28 @@ Preferensi cuaca tidak ikut bundle setelan/tema karena merupakan pilihan jaringa
 
 **Uji manual yang masih perlu dilakukan pada Windows:** tunjukkan/sembunyikan Network Monitor untuk memastikan sampling berhenti saat tidak terlihat dan cek saat adapter terputus; buat, simpan, buka ulang, dan validasi Sticky Notes termasuk file rusak/batas ukuran; ubah bulan Kalender, minggu ISO, dan acara tanggal kabisat serta input acara tidak valid; pastikan data `widgets.txt` lama tetap dimuat; verifikasi cuaca tidak membuat permintaan saat default mati atau widget tersembunyi, kemudian uji opt-in, koordinat batas, pergantian satuan, cache, kegagalan/offline, domain tujuan, dan atribusi. UI desktop dan lalu lintas jaringan belum diperiksa secara langsung dalam sesi ini.
 
-**Commit implementasi Bagian D:** `a8f207ea699237d8f3106da5c263db2a5a29f46c` (`feat(widgets): add network notes events and weather`). **Tidak ada item Bagian D yang dibatalkan.** Bagian E belum dimulai.
+**Commit implementasi Bagian D:** `a8f207ea699237d8f3106da5c263db2a5a29f46c` (`feat(widgets): add network notes events and weather`). **Tidak ada item Bagian D yang dibatalkan.** Bagian E dikerjakan terpisah.
+
+## Bagian E - Lirik dan sorotan kata
+
+**Status: Selesai implementasi dan verifikasi otomatis; uji interaksi UI pada Windows desktop masih perlu dilakukan.** Inventaris sumber lirik dan keputusan kelayakan dicatat di [`LYRICS-E-INVENTORY.md`](LYRICS-E-INVENTORY.md), commit `be89186f288a195bb5ed72c030393ae387bc3680` (`docs(lyrics): inventory part e sources`). Dokumentasi LRCLIB menjelaskan API dan batas penggunaan, tetapi tidak memberi dasar yang cukup jelas untuk menambahkan sumber jaringan baru beserta kewajiban penayangan lirik. Syarat API Musixmatch memerlukan peninjauan lisensi dan kredensial. Karena itu Bagian E tidak menambah provider online atau host baru; [dokumen API LRCLIB](https://lrclib.net/docs.txt), [dokumentasi API Musixmatch](https://developer.musixmatch.com/documentation), dan [ketentuan Musixmatch](https://about.musixmatch.com/apiterms) menjadi referensi evaluasi.
+
+### E.1 - Parser dan sorotan
+
+Parser enhanced LRC menangani timestamp baris dan token kata, offset, baris kosong, dan urutan waktu. Tag rusak, waktu yang mundur, data tanpa timestamp baris, ukuran berlebih, serta jumlah baris/token melewati batas ditolak. Parser lama tetap tersedia untuk mode bawaan. Pengguna dapat memilih sorotan per baris (default), per kata, atau **perkiraan**. Mode perkiraan membagi durasi antarbaris berdasarkan jumlah karakter dan diberi label jelas; ini bukan sinkronisasi dari sumber.
+
+### E.2 - Lirik lokal
+
+Pengguna dapat memilih folder memakai dialog folder Windows (`IFileOpenDialog`); path tidak diketik bebas. Saat diaktifkan, pencarian mempertimbangkan `Artis - Judul.lrc` dan `Judul.lrc`. Folder harus berupa direktori lokal yang valid, bukan UNC/jaringan atau reparse directory. LRC dibatasi 1 MiB, UTF-8, hingga 10.000 baris dan 50.000 token kata. Pilihan folder disimpan di file lokal `lyrics_folder.txt` dan tidak masuk bundle pengaturan. Folder bawaan ARCHYT tetap berfungsi.
+
+**Keputusan E.2b:** sumber online tambahan tidak dibuat karena lisensi, kewajiban penayangan, dan kebutuhan API belum memenuhi dasar yang cukup jelas untuk implementasi aman. Pencarian online yang sudah ada tetap tunduk pada pengaturan lama.
+
+### File dan verifikasi
+
+**File implementasi:** `crates/core/src/notch/lyrics.rs`, `crates/core/src/settings.rs`, `crates/core/src/bundle.rs`, `crates/core/src/i18n.rs`, `crates/platform/src/lyrics.rs`, `crates/app/src/notch/mod.rs`, `crates/app/src/notch/views.rs`, `crates/app/src/settings_win.rs`, `README.md`, `docs/PANDUAN.md`, dan `docs/RELEASE.md`.
+
+Tes parser khusus lirik lulus (11 tes). Tes workspace melaporkan core 259 lulus/1 diabaikan, app 10 lulus, dan platform 28 lulus/1 diabaikan. `cargo check --workspace`, `cargo clippy --workspace --all-targets`, dan `cargo build --release` selesai dengan kode keluar 0. Clippy masih mengeluarkan warning lama di workspace. Skrip `installer\build-installer.ps1 -Version 0.4.1` berhasil membangun `dist\ARCHYT-Setup-0.4.1.exe` dan ZIP portable; pemeriksaan privasi binary lulus dan Inno Setup berhasil mengompilasi installer. Skrip memperingatkan `ARCHYT_UPDATE_SIGNING_KEY` tidak tersedia, jadi signature manifest update tidak dibuat dan klien menolak pemasangan otomatis dari manifest itu.
+
+**Uji manual yang masih perlu dilakukan pada Windows:** pilih/batalkan folder lirik, cocokkan nama artis/judul, uji folder/path tidak valid dan file di atas batas, periksa lirik enhanced dengan token waktu, mode bawaan dan perkiraan, perilaku input malformed/urutan mundur, perubahan folder saat lagu berjalan, serta pastikan folder/path tetap lokal saat ekspor bundle. Pengujian klik UI dan pemutaran nyata belum dilakukan dalam sesi ini.
+
+**Commit implementasi Bagian E:** `2cff0e5abb9ec417f3801826a89f4b3ea0c6d69a` (`feat(lyrics): add word highlighting and local LRC folder`). Tidak ada dependensi baru dan tidak ada fitur lokal yang dibatalkan; provider online tambahan dilewati dengan alasan kelayakan di atas. Tidak ada push.
