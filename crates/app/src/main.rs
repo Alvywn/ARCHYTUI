@@ -266,6 +266,8 @@ fn main() {
     stage::shutdown();
     nacre_platform::clipboard::shutdown();
     macshortcuts::shutdown();
+    spotlight::shutdown();
+    mission::shutdown();
     release_all("exit");
     unsafe {
         let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0);
