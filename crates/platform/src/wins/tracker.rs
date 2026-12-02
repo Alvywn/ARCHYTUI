@@ -13,6 +13,7 @@ static FOCUS: Mutex<Option<HashMap<isize, i64>>> = Mutex::new(None);
 static CALLBACKS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
 static FX_CALLBACKS: Mutex<Vec<fn(u32, isize)>> = Mutex::new(Vec::new());
 static HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static EXTERNAL_FG: AtomicIsize = AtomicIsize::new(0);
 
 pub fn external_foreground() -> isize {
@@ -87,6 +88,9 @@ unsafe extern "system" fn callback(
 }
 
 pub fn install_fx(cb: fn(u32, isize)) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
     FX_CALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).push(cb);
 }
 
@@ -100,6 +104,9 @@ pub const EV_SHOW: u32 = EVENT_OBJECT_SHOW;
 pub const EV_UNCLOAKED: u32 = EVENT_OBJECT_UNCLOAKED;
 
 pub fn install(on_change: fn()) {
+    if !ENABLED.load(Ordering::Relaxed) {
+        return;
+    }
     CALLBACKS.lock().unwrap_or_else(|e| e.into_inner()).push(on_change);
     unsafe {
         let fg = GetForegroundWindow();
@@ -128,4 +135,8 @@ pub fn install(on_change: fn()) {
             let _ = SetWinEventHook(ev, ev, None, Some(callback), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
         }
     }
+}
+
+pub fn set_enabled(enabled: bool) {
+    ENABLED.store(enabled, Ordering::Relaxed);
 }

@@ -294,6 +294,7 @@ Jendela Pengaturan ARCHYT bergaya panel pengaturan modern: sidebar berikon warna
 | **Scene** | Semua pengaturan Scene |
 | **Screen Corners** | Aksi untuk empat screen corner |
 | **Quick Search** | Riwayat Papan Klip |
+| **Pemulihan** | Pulihkan jendela/taskbar/ikon desktop, reset layout dengan backup, dan diagnosis log |
 
 Semua perubahan langsung berlaku. Berkas konfigurasi ada di folder `%APPDATA%\ARCHYT`:
 
@@ -307,7 +308,9 @@ Semua perubahan langsung berlaku. Berkas konfigurasi ada di folder `%APPDATA%\AR
 | `archyt.log` | Log (berguna untuk laporan bug) |
 
 **Opsi baris perintah** yang berguna untuk pengguna: `--keep-taskbar` (jangan sembunyikan taskbar Windows), `--open-settings`,
-`--add-app <jalur>`, dan `--set-icon <app|start> <gambar>`. Variabel lingkungan `NACRE_CONFIG_DIR` memakai folder konfigurasi lain
+`--safe-mode` (hanya Deck, Visor, Rail; tanpa Scene, efek jendela dan hook global), `--add-app <jalur>`, dan
+`--set-icon <app|start> <gambar>`. Safe mode menjaga taskbar tetap terlihat dan tidak memuat Quick Panel, Quick Search, Scene,
+Widgets, maupun overlay opsional lainnya. Variabel lingkungan `NACRE_CONFIG_DIR` memakai folder konfigurasi lain
 (sekaligus menjadi instance terpisah).
 
 ## 12. Pintasan keyboard
@@ -362,6 +365,8 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 |---|---|
 | Taskbar hilang setelah ARCHYT mati | Jalankan `archyt.exe` lalu keluar normal, atau biarkan `archyt-guard.exe` memulihkannya. Pastikan kedua berkas satu folder. |
 | Ada jendela yang "hilang" | Kemungkinan diparkir Scene. Jalankan ARCHYT lagi (ia memulihkan jendela terparkir saat mulai), atau matikan Scene. |
+| Pemulihan manual | Settings → **Pemulihan** → **Pulihkan jendela dan taskbar**. Halaman ini juga dapat membuat backup lalu mereset layout, menyalin diagnosis, dan membuka folder data. |
+| Menjalankan tanpa hook global | Tutup ARCHYT, lalu jalankan `archyt.exe --safe-mode`. Taskbar tetap terlihat; fitur tambahan tidak dimuat. |
 | Pintasan tidak bekerja | Program lain mungkin memakai kombinasi yang sama; cek `archyt.log`. |
 | Menu app tidak muncul di Rail | App itu tidak memakai menu Win32 klasik, jadi menu standar dipakai. |
 | Rail/Deck tidak terlihat di layar penuh | Aktifkan Pengaturan → Umum → **Selalu di atas jendela layar penuh** (bawaan aktif). Game dengan layar penuh eksklusif tidak bisa ditimpa. |
@@ -379,6 +384,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - Isi menu klasik yang diisi "malas" oleh app (misalnya daftar berkas terbaru) tidak tampil di Rail.
 - "Paksa Keluar" membuka Task Manager.
 - Diuji pada Windows 11 dengan satu layar utama.
+- Safe mode tidak memuat Quick Panel, Quick Search, Scene, Widgets, dan overlay opsional lain. Reset layout baru diterapkan setelah ARCHYT dimulai ulang.
 
 ## 16. Mencopot pemasangan
 

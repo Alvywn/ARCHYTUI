@@ -185,7 +185,7 @@ fn loc_hook(ev: u32, hwnd: isize) {
     }
 }
 
-pub fn init(comp: &Compositor) -> windows_core::Result<()> {
+pub fn init(comp: &Compositor, global_hooks: bool) -> windows_core::Result<()> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("ArchytBarCtl");
@@ -196,8 +196,10 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
         tracker::install(noop_fg);
         tracker::install_fx(loc_hook);
         BAR_CTL.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
-        if let Ok(h) = SetWindowsHookExW(WH_MOUSE_LL, Some(ll_mouse), None, 0) {
-            MOUSE_HOOK.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);
+        if global_hooks {
+            if let Ok(h) = SetWindowsHookExW(WH_MOUSE_LL, Some(ll_mouse), None, 0) {
+                MOUSE_HOOK.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);
+            }
         }
         apply_prefs();
     }

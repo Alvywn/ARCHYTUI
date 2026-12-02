@@ -24,6 +24,7 @@ pub mod osd;
 pub mod pick;
 pub mod privacy;
 pub mod process;
+pub mod recovery;
 pub mod recent;
 pub mod recycle;
 pub mod radio;

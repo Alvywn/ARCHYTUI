@@ -150,6 +150,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+        nacre_platform::recovery::WM_MANUAL_RECOVERY => {
+            crate::recovery::restore_runtime();
+            LRESULT(0)
+        }
         WM_COMMAND => {
             match wp.0 & 0xFFFF {
                 ID_TOGGLE_TASKBAR => set_taskbar_hidden(!taskbar::is_hidden()),

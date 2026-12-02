@@ -52,6 +52,13 @@ It is one small native program: no Electron, no web view, no background services
   <img src="assets/screenshots/desktop.png" alt="ARCHYT desktop: Deck, Rail, Visor and widgets" width="900">
 </p>
 
+### Unreleased
+
+- **Recovery tools**: restore parked windows, the Windows taskbar and desktop icons; reset Deck, Quick Panel and widget
+  layouts after creating backups; inspect recent logs and copy a diagnostics report.
+- **Safe mode**: start with `archyt.exe --safe-mode` to load the Deck, Visor and Rail without Scene, window effects or
+  global hooks. The Windows taskbar stays visible.
+
 ### 🆕 New in 0.4.1
 
 - **New look out of the box**: a fresh install now starts with the Rail, Visor and Deck together, with an auto‑hiding
@@ -103,6 +110,7 @@ Every part of ARCHYT is independent. Keep only the pieces you like:
 | Windows taskbar | *Settings → General → Hide the Windows taskbar* (turn off to keep your taskbar) |
 | Window animations | *Settings → General → Window animations* |
 | Recent apps in the Deck | *Settings → Deck → Recent apps* |
+| Recovery tools | *Settings → Recovery* |
 
 Use only the Deck with your normal taskbar, only the Visor, only the Rail — any mix works.
 
@@ -409,7 +417,7 @@ $env:NACRE_CONFIG_DIR = "$PWD\target\cfg-test"
 .\target\release\archyt.exe --keep-taskbar --exit-after 30
 ```
 
-Useful flags: `--keep-taskbar`, `--no-dock`, `--no-island`, `--no-hud`, `--open-settings`, `--open-widgets`,
+Useful flags: `--keep-taskbar`, `--safe-mode`, `--no-dock`, `--no-island`, `--no-hud`, `--open-settings`, `--open-widgets`,
 `--exit-after <seconds>`, `--add-app <path>`, `--set-icon <app|start|launchpad> <image>`.
 
 > With Scene on, ARCHYT moves your real windows. Let a test instance exit normally (`--exit-after`) instead of killing it.
@@ -447,7 +455,8 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 **Known limitations**: dragging a Scene card onto the stage isn’t implemented (Shift‑click to group); Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page; only Bluetooth audio devices connect from the menu;
 *Send to phone* sends files, not folders; the World Clock uses fixed time zones without daylight saving; tested on Windows 11
-with a single primary display.
+with a single primary display. Layout resets take effect after restarting ARCHYT. Safe mode does not load Quick Panel, Quick
+Search, Scene, Widgets or the other optional overlays.
 
 ---
 

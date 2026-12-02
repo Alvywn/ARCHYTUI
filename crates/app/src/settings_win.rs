@@ -9,7 +9,7 @@ use nacre_platform::{log, sys};
 use nacre_ui::gfx::Gfx;
 use std::cell::RefCell;
 use std::collections::HashMap;
-use windows::core::w;
+use windows::core::{w, HSTRING, PCWSTR};
 use windows::UI::Color;
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, Compositor, ContainerVisual};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
@@ -134,6 +134,10 @@ enum Action {
     WidgetStyle(u8),
     WidgetGallery,
     BatteryPct(u8),
+    RecoveryRestore,
+    RecoveryReset,
+    RecoveryCopy,
+    RecoveryOpenFolder,
 }
 
 struct Region {
@@ -154,6 +158,7 @@ enum RowDef {
     Thumbs(&'static str, Vec<(&'static str, Thumb, Action)>, usize),
     Radios(Vec<(&'static str, Action)>, usize),
     Text(&'static str, String, String, u8),
+    Note(String),
 }
 
 #[derive(Clone, Copy)]
@@ -167,6 +172,7 @@ const ACCENT_NAMES: [&str; 9] = ["Multiwarna", "Biru", "Ungu", "Merah Muda", "Me
 fn row_label(r: &RowDef) -> &'static str {
     match r {
         RowDef::Toggle(l, ..) | RowDef::Seg(l, ..) | RowDef::Slider(l, ..) | RowDef::Pick(l, ..) | RowDef::Swatches(l, ..) | RowDef::Thumbs(l, ..) | RowDef::Text(l, ..) => l,
+        RowDef::Note(..) => "",
         RowDef::Radios(..) => "",
     }
 }
@@ -417,7 +423,13 @@ impl Win {
         if q.is_empty() || name.to_lowercase().contains(&q) {
             return true;
         }
-        self.page(idx).iter().any(|(h, rows)| h.is_some_and(|h| h.to_lowercase().contains(&q)) || rows.iter().any(|r| row_label(r).to_lowercase().contains(&q)))
+        self.page(idx).iter().any(|(h, rows)| {
+            h.is_some_and(|h| h.to_lowercase().contains(&q))
+                || rows.iter().any(|r| match r {
+                    RowDef::Note(text) => text.to_lowercase().contains(&q),
+                    _ => row_label(r).to_lowercase().contains(&q),
+                })
+        })
     }
 
     fn region(&mut self, x: f32, y: f32, w: f32, h: f32, a: Action) {
@@ -473,6 +485,7 @@ impl Win {
             RowDef::Thumbs(..) => 96.0,
             RowDef::Radios(..) => 34.0,
             RowDef::Swatches(..) => 58.0,
+            RowDef::Note(..) => 18.0,
             _ => 44.0,
         }
     }
@@ -650,6 +663,9 @@ impl Win {
                     };
                     self.text(c, &shown, bx + 12.0 * d, by + (bh - 16.0 * d) / 2.0 - 1.0, 12.5, 500, look.fg, op, 0);
                     self.region(bx, y, bw, rh, Action::EditText(*field));
+                }
+                RowDef::Note(text) => {
+                    self.text(c, text, lx, y + (rh - 14.0 * d) / 2.0, 10.5, 400, look.fg, 0.72, 0);
                 }
                 RowDef::Pick(label, value, act) => {
                     self.text(c, label, lx, y + (rh - 17.0 * d) / 2.0, 13.5, 400, look.fg, 0.95, 0);
@@ -941,6 +957,24 @@ impl Win {
                     RowDef::Pick(prefs::tr("Widget desktop"), prefs::tr("Tambah widget").to_string(), Action::WidgetGallery),
                 ],
             )],
+            9 => {
+                let mut diagnosis = crate::recovery::summary_lines().into_iter().map(RowDef::Note).collect::<Vec<_>>();
+                diagnosis.push(RowDef::Pick(prefs::tr("Salin diagnosis"), prefs::tr("Salin").to_string(), Action::RecoveryCopy));
+                diagnosis.push(RowDef::Pick(prefs::tr("Folder data ARCHYT"), prefs::tr("Buka folder").to_string(), Action::RecoveryOpenFolder));
+                diagnosis.extend(crate::recovery::log_tail().into_iter().map(RowDef::Note));
+                vec![
+                    (
+                        Some(prefs::tr("Pemulihan")),
+                        vec![
+                            RowDef::Pick(prefs::tr("Pulihkan jendela dan taskbar"), prefs::tr("Pulihkan").to_string(), Action::RecoveryRestore),
+                            RowDef::Pick(prefs::tr("Reset layout"), prefs::tr("Reset").to_string(), Action::RecoveryReset),
+                            RowDef::Note(prefs::tr("Backup dibuat sebelum file layout direset.").to_string()),
+                            RowDef::Note(prefs::tr("Mulai ulang ARCHYT untuk menerapkan perubahan layout.").to_string()),
+                        ],
+                    ),
+                    (Some(prefs::tr("Diagnosis")), diagnosis),
+                ]
+            }
             _ => vec![(None, vec![RowDef::Toggle(prefs::tr("Riwayat Papan Klip di Quick Search"), s.clipboard_history, Action::ClipHistory)])],
         }
     }
@@ -980,7 +1014,7 @@ impl Win {
         self.text(c, &user, px0 + av + 10.0 * d, py0 + 2.0 * d, 13.5, 600, look.fg, 0.95, 0);
         self.text(c, prefs::tr("Akun Windows"), px0 + av + 10.0 * d, py0 + 20.0 * d, 11.0, 400, look.fg, 0.6, 0);
 
-        let pages: [(&'static str, &'static str, [u8; 3], u8); 9] = [
+        let pages: [(&'static str, &'static str, [u8; 3], u8); 10] = [
             (prefs::tr("Umum"), "\u{E713}", [142, 142, 147], 0),
             (prefs::tr("Deck"), "\u{E7C4}", [10, 132, 255], 1),
             (prefs::tr("Visor"), "\u{E7F4}", [58, 58, 60], 2),
@@ -990,6 +1024,7 @@ impl Win {
             (prefs::tr("Screen Corners"), "\u{E73F}", [175, 82, 222], 6),
             (prefs::tr("Quick Search"), "\u{E721}", [255, 149, 10], 7),
             (prefs::tr("Widget"), "\u{E737}", [0, 122, 255], 8),
+            (prefs::tr("Pemulihan"), "\u{E777}", [255, 159, 10], 9),
         ];
         let mut sy = 140.0 * d;
         self.side.clear();
@@ -1379,7 +1414,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                         w.search_focus = false;
                     }
                     0x0D => {
-                        if let Some(t) = (0u8..8).find(|i| w.page_matches(*i, "")) {
+                        if let Some(t) = (0u8..10).find(|i| w.page_matches(*i, "")) {
                             w.go(t, true);
                             return;
                         }
@@ -1465,6 +1500,48 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::MenuLogoReset) => {
                     crate::menulogo::reset();
                     prefs::broadcast();
+                }
+                Some(Action::RecoveryRestore) => {
+                    let result = std::process::Command::new(crate::paths::guard_exe()).arg("--restore").spawn();
+                    if let Err(e) = result {
+                        log::line("recovery", &format!("gagal menjalankan guard restore: {e}"));
+                        crate::recovery::restore_runtime();
+                    }
+                }
+                Some(Action::RecoveryReset) => {
+                    let body = HSTRING::from(prefs::tr("Reset akan membuat backup dan menghapus tiga file layout. Lanjutkan?"));
+                    // SAFETY: `body` owns its UTF-16 buffer for the call; `hwnd` is the live Settings window.
+                    let yes = unsafe {
+                        MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("ARCHYT"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
+                    };
+                    if yes {
+                        match crate::recovery::reset_layout_files() {
+                            Ok(backups) => {
+                                log::line("recovery", &format!("layout reset; backups={backups:?}"));
+                                let body = HSTRING::from(prefs::tr("Layout direset. Mulai ulang ARCHYT untuk menerapkan perubahan."));
+                                // SAFETY: `body` remains alive for the call; `hwnd` is the live Settings window.
+                                unsafe { let _ = MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("ARCHYT"), MB_OK | MB_ICONINFORMATION); }
+                            }
+                            Err(e) => {
+                                log::line("recovery", &format!("reset layout gagal: {e}"));
+                                let body = HSTRING::from(prefs::tr("Reset layout gagal. Periksa backup di folder data."));
+                                // SAFETY: `body` remains alive for the call; `hwnd` is the live Settings window.
+                                unsafe { let _ = MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("ARCHYT"), MB_OK | MB_ICONERROR); }
+                            }
+                        }
+                    }
+                }
+                Some(Action::RecoveryCopy) => {
+                    let copied = nacre_platform::clipboard::copy_text(&crate::recovery::diagnostic_text());
+                    log::line("recovery", &format!("diagnosis copied={copied}"));
+                }
+                Some(Action::RecoveryOpenFolder) => {
+                    let dir = crate::paths::config_dir();
+                    if let Err(e) = std::fs::create_dir_all(&dir) {
+                        log::line("recovery", &format!("data folder gagal dibuat: {e}"));
+                    } else {
+                        nacre_platform::launch::open(&dir.to_string_lossy());
+                    }
                 }
                 Some(Action::LyricsDir) => {
                     let dir = crate::paths::config_dir().join("lyrics");

@@ -5,6 +5,7 @@ mod dock;
 mod fx;
 mod hud;
 mod prefs;
+mod recovery;
 mod settings_win;
 mod services;
 mod notch;
@@ -56,6 +57,7 @@ struct Args {
     set_icon: Option<(String, String)>,
     glass: Option<Tier>,
     exit_after: Option<u32>,
+    safe_mode: bool,
 }
 
 fn flag_value(v: &[String], name: &str) -> Option<String> {
@@ -85,6 +87,7 @@ fn parse_args() -> Args {
             _ => None,
         }),
         exit_after: v.iter().position(|a| a == "--exit-after").and_then(|i| v.get(i + 1)).and_then(|s| s.parse().ok()),
+        safe_mode: v.iter().any(|a| a == "--safe-mode"),
     }
 }
 
@@ -116,6 +119,7 @@ impl Drop for ExitGuard {
 
 fn main() {
     let args = parse_args();
+    nacre_platform::wins::tracker::set_enabled(!args.safe_mode);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -126,9 +130,13 @@ fn main() {
         single_instance::Role::Primary(m, e) => (m, e),
     };
     let _keep = mutex;
-    log::line("start", &format!("hide={} demo={}", args.hide_taskbar, args.demo_surface));
+    log::line("start", &format!("hide={} demo={} safe={}", args.hide_taskbar, args.demo_surface, args.safe_mode));
 
     taskbar::recover_leftover(&paths::marker());
+    if args.safe_mode {
+        let restored = nacre_platform::recovery::restore_files(&paths::config_dir());
+        log::line("safe-mode", &format!("recovered parked={} opening={}", restored.parked, restored.opening));
+    }
 
     std::panic::set_hook(Box::new(|info| {
         log::line("panic", &info.to_string());
@@ -185,69 +193,77 @@ fn main() {
     if args.open_settings {
         settings_win::open(&host.compositor);
     }
-    if let Err(e) = mission::init(&host.compositor) {
-        log::line("mission", &format!("gagal: {e}"));
-    }
-    if let Err(e) = launchpad::init(&host.compositor) {
-        log::line("launchpad", &format!("gagal: {e}"));
+    if !args.safe_mode {
+        if let Err(e) = mission::init(&host.compositor) {
+            log::line("mission", &format!("gagal: {e}"));
+        }
+        if let Err(e) = launchpad::init(&host.compositor) {
+            log::line("launchpad", &format!("gagal: {e}"));
+        }
     }
     if nacre_platform::cursors::recover_leftover(&paths::config_dir().join("cursors_replaced.flag")) {
         log::line("cursor", "kursor sistem dipulihkan");
     }
-    if let Err(e) = macshortcuts::init() {
-        log::line("macshortcuts", &format!("gagal: {e}"));
+    if !args.safe_mode {
+        if let Err(e) = macshortcuts::init() {
+            log::line("macshortcuts", &format!("gagal: {e}"));
+        }
+        if let Err(e) = nacre_platform::clipboard::init() {
+            log::line("clipboard", &format!("gagal: {e}"));
+        }
+        if let Err(e) = spotlight::init(&host.compositor) {
+            log::line("spotlight", &format!("gagal: {e}"));
+        }
+        if let Err(e) = startmenu::init(&host.compositor) {
+            log::line("startmenu", &format!("gagal: {e}"));
+        }
+        if let Err(e) = stage::init(&host.compositor) {
+            log::line("stage", &format!("gagal: {e}"));
+        }
+        if let Err(e) = controlcenter::init(&host.compositor) {
+            log::line("controlcenter", &format!("gagal: {e}"));
+        }
+        if let Err(e) = switcher::init(&host.compositor) {
+            log::line("switcher", &format!("gagal: {e}"));
+        }
     }
-    if let Err(e) = nacre_platform::clipboard::init() {
-        log::line("clipboard", &format!("gagal: {e}"));
-    }
-    if let Err(e) = spotlight::init(&host.compositor) {
-        log::line("spotlight", &format!("gagal: {e}"));
-    }
-    if let Err(e) = startmenu::init(&host.compositor) {
-        log::line("startmenu", &format!("gagal: {e}"));
-    }
-    if let Err(e) = stage::init(&host.compositor) {
-        log::line("stage", &format!("gagal: {e}"));
-    }
-    if let Err(e) = controlcenter::init(&host.compositor) {
-        log::line("controlcenter", &format!("gagal: {e}"));
-    }
-    if let Err(e) = switcher::init(&host.compositor) {
-        log::line("switcher", &format!("gagal: {e}"));
-    }
-    if let Err(e) = menubar::init(&host.compositor) {
+    if let Err(e) = menubar::init(&host.compositor, !args.safe_mode) {
         log::line("menubar", &format!("gagal: {e}"));
     }
-    if let Err(e) = topmost::init() {
-        log::line("topmost", &format!("gagal: {e}"));
-    }
-    if let Err(e) = hotcorners::init() {
-        log::line("hotcorner", &format!("gagal: {e}"));
-    }
-    if let Err(e) = keyosd::init(&host.compositor) {
-        log::line("keyosd", &format!("gagal: {e}"));
-    }
-    if let Err(e) = fx::init(&host) {
-        log::line("fx", &format!("gagal: {e}"));
-    }
-    if let Err(e) = widgets::init(&host.compositor) {
-        log::line("widgets", &format!("gagal: {e}"));
+    if !args.safe_mode {
+        if let Err(e) = topmost::init() {
+            log::line("topmost", &format!("gagal: {e}"));
+        }
+        if let Err(e) = hotcorners::init() {
+            log::line("hotcorner", &format!("gagal: {e}"));
+        }
+        if let Err(e) = keyosd::init(&host.compositor) {
+            log::line("keyosd", &format!("gagal: {e}"));
+        }
+        if let Err(e) = fx::init(&host) {
+            log::line("fx", &format!("gagal: {e}"));
+        }
+        if let Err(e) = widgets::init(&host.compositor) {
+            log::line("widgets", &format!("gagal: {e}"));
+        }
     }
     nacre_platform::sys::trim_later(20_000);
-    if args.open_widgets {
+    if args.open_widgets && !args.safe_mode {
         widgets::open_gallery();
     }
-    services::init();
-    let _hud = if args.no_hud { None } else { hud::Hud::create(&host, args.glass).ok() };
+    if !args.safe_mode {
+        services::init();
+    }
+    let _hud = if args.no_hud || args.safe_mode { None } else { hud::Hud::create(&host, args.glass).ok() };
 
-    let _demo = if args.demo_surface { demo_surface(&host).ok() } else { None };
+    let _demo = if args.demo_surface && !args.safe_mode { demo_surface(&host).ok() } else { None };
 
-    mainwin::TAKEOVER_ALLOWED.store(!args.no_dock && !args.keep_taskbar, std::sync::atomic::Ordering::Relaxed);
+    mainwin::TAKEOVER_ALLOWED.store(!args.safe_mode && !args.no_dock && !args.keep_taskbar, std::sync::atomic::Ordering::Relaxed);
     prefs::listen(main_hwnd);
     if pref.autostart {
         mainwin::apply_autostart();
     }
-    if args.hide_taskbar || (pref.takeover && pref.dock_enabled && !args.no_dock && !args.keep_taskbar) {
+    if !args.safe_mode && (args.hide_taskbar || (pref.takeover && pref.dock_enabled && !args.no_dock && !args.keep_taskbar)) {
         mainwin::set_taskbar_hidden(true);
     }
 
