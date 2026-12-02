@@ -259,6 +259,7 @@ kartu miring di strip samping layar, lengkap dengan lencana ikon. **Kartu itu hi
 
 - **Klik kartu:** menukar grup; jendela terbang dari kartu ke posisinya.
 - **Shift-klik kartu:** menggabungkan app itu ke grup panggung sehingga satu panggung berisi beberapa app.
+- **Seret kartu ke area layar:** lepaskan saat bingkai biru area Stage terlihat untuk menggabungkan seluruh grup kartu ke panggung. Gerakan di bawah 6 piksel tetap dianggap klik. Tekan `Esc` untuk membatalkan.
 - **Strip menyingkir** bila jendela panggung menimpanya; sentuh tepi layar di sisi strip untuk memunculkannya sementara.
 - **Klik wallpaper:** semua jendela masuk strip dan desktop terlihat.
 - **Alt+Tab** diganti pengalih app ARCHYT (kartu jendela dengan sorotan biru). `Tab`/`Shift+Tab` atau panah memilih, `Esc` membatalkan,
@@ -386,7 +387,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 
 ## 15. Batasan yang diketahui
 
-- Menyeret kartu Scene ke panggung belum tersedia (gunakan Shift-klik). Kartu hidup memakai Windows.Graphics.Capture, jadi
+- Scene hanya aktif pada satu monitor; sambungkan lebih dari satu monitor dan Scene memulihkan jendela yang dikelolanya. Kartu hidup memakai Windows.Graphics.Capture, jadi
   memerlukan Windows 10 versi 1903 atau lebih baru (Windows 11 sudah memenuhi).
 - App yang dijalankan sebagai Administrator tidak bisa dikelola Scene.
 - Fokus, Hotspot, dan Mode Pesawat di Quick Panel hanya membuka halaman pengaturan Windows yang sesuai.

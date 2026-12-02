@@ -1,4 +1,5 @@
 pub const MAX_STRIP: usize = 6;
+pub const STRIP_DRAG_THRESHOLD_PX: i32 = 6;
 
 pub type Group = Vec<String>;
 
@@ -13,6 +14,50 @@ pub struct Stage {
 pub struct Change {
     pub park: Vec<String>,
     pub show: Vec<String>,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum DropZone {
+    Stage,
+    SameCard,
+    Other,
+}
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StripGesture {
+    Click,
+    ShiftClick,
+    MoveToStage,
+    Cancel,
+}
+
+pub fn in_stage_drop_zone(cursor: (i32, i32), screen: (i32, i32), strip: (i32, i32, i32, i32)) -> bool {
+    let (x, y) = cursor;
+    x >= 0 && y >= 0 && x < screen.0 && y < screen.1
+        && !(x >= strip.0 && x < strip.0.saturating_add(strip.2) && y >= strip.1 && y < strip.1.saturating_add(strip.3))
+}
+
+pub fn classify_strip_gesture(
+    start: (i32, i32),
+    end: (i32, i32),
+    zone: DropZone,
+    shift: bool,
+    cancelled: bool,
+) -> StripGesture {
+    if cancelled {
+        return StripGesture::Cancel;
+    }
+    let dx = (end.0 as i64 - start.0 as i64).abs();
+    let dy = (end.1 as i64 - start.1 as i64).abs();
+    let threshold = STRIP_DRAG_THRESHOLD_PX as i64;
+    let dragged = dx * dx + dy * dy >= threshold * threshold;
+    if dragged {
+        if zone == DropZone::Stage { StripGesture::MoveToStage } else { StripGesture::Cancel }
+    } else if zone == DropZone::SameCard {
+        if shift { StripGesture::ShiftClick } else { StripGesture::Click }
+    } else {
+        StripGesture::Cancel
+    }
 }
 
 impl Stage {
@@ -223,5 +268,34 @@ mod tests {
                 assert!(!ch.show.contains(a));
             }
         }
+    }
+
+    #[test]
+    fn strip_drag_requires_six_pixels_and_a_stage_drop() {
+        assert_eq!(classify_strip_gesture((10, 10), (14, 10), DropZone::SameCard, false, false), StripGesture::Click);
+        assert_eq!(classify_strip_gesture((10, 10), (16, 10), DropZone::Stage, false, false), StripGesture::MoveToStage);
+        assert_eq!(classify_strip_gesture((10, 10), (30, 10), DropZone::Other, false, false), StripGesture::Cancel);
+        assert_eq!(classify_strip_gesture((10, 10), (10, 10), DropZone::SameCard, true, false), StripGesture::ShiftClick);
+        assert_eq!(classify_strip_gesture((10, 10), (20, 10), DropZone::Stage, false, true), StripGesture::Cancel);
+    }
+
+    #[test]
+    fn stage_drop_zone_is_screen_area_outside_strip() {
+        assert!(in_stage_drop_zone((150, 200), (1000, 800), (0, 100, 120, 600)));
+        assert!(!in_stage_drop_zone((60, 200), (1000, 800), (0, 100, 120, 600)));
+        assert!(!in_stage_drop_zone((-1, 200), (1000, 800), (0, 100, 120, 600)));
+        assert!(!in_stage_drop_zone((150, 801), (1000, 800), (0, 100, 120, 600)));
+    }
+
+    #[test]
+    fn dragging_group_to_stage_moves_every_member() {
+        let mut st = Stage::default();
+        st.current = s(&["front"]);
+        st.strip = vec![s(&["editor", "browser"]), s(&["mail"])];
+        assert_eq!(classify_strip_gesture((5, 5), (50, 50), DropZone::Stage, false, false), StripGesture::MoveToStage);
+        let ch = st.add_to_stage("editor");
+        assert_eq!(st.current, s(&["front", "editor", "browser"]));
+        assert_eq!(ch.show, s(&["editor", "browser"]));
+        assert_eq!(st.strip, vec![s(&["mail"])]);
     }
 }

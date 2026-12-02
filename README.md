@@ -460,7 +460,7 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 - **Wi‑Fi menu shows only saved networks** — Windows needs *Location* allowed before apps can see nearby networks.
 - **A hotkey does nothing** — another program owns the shortcut (see `archyt.log`).
 
-**Known limitations**: saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Dragging a Scene card onto the stage isn’t implemented (Shift‑click to group); Focus, Hotspot,
+**Known limitations**: saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
 action); only Bluetooth audio devices connect from the menu;
 *Send to phone* sends folders as stored (uncompressed) ZIP archives, limited to 5,000 files, 4 GB, and 64 levels; changed or missing files are omitted, with up to 200 names in `ARCHYT-INCOMPLETE.txt` and details in `archyt.log`. Empty subfolders are not represented and ZIP64 is not supported. World Clock rules come from the Windows timezone database; tested on Windows 11

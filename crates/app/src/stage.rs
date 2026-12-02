@@ -10,10 +10,10 @@ use nacre_ui::gfx::Gfx;
 use std::cell::RefCell;
 use std::collections::HashMap;
 use windows::core::w;
-use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, RECT, WPARAM};
+use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, RECT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{GetAsyncKeyState, GetCapture, GetKeyState, ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT, VK_ESCAPE, VK_SHIFT};
 use windows::Win32::UI::WindowsAndMessaging::*;
 use windows::UI::Composition::{CompositionBrush, CompositionSurfaceBrush, CompositionStretch, Compositor, ContainerVisual, SpriteVisual};
 use windows_numerics::{Matrix4x4, Vector2, Vector3};
@@ -31,6 +31,7 @@ const T_HIDE: usize = 5;
 const T_PEEK: usize = 6;
 const T_FLYEND: usize = 7;
 const T_LIVE: usize = 8;
+const T_DRAG: usize = 9;
 
 const TILT: f32 = 22.0;
 const TILT_HOVER: f32 = 8.0;
@@ -47,6 +48,15 @@ struct Slot {
     label: Option<SpriteVisual>,
 }
 
+#[derive(Clone)]
+struct Drag {
+    slot: usize,
+    apps: Vec<String>,
+    start: (i32, i32),
+    active: bool,
+    over_stage: bool,
+}
+
 struct StripUi {
     popup: Popup,
     dpi: f32,
@@ -56,6 +66,7 @@ struct StripUi {
     tracking: bool,
     shown: bool,
     right: bool,
+    drag: Option<Drag>,
 }
 
 struct Fly {
@@ -76,6 +87,7 @@ struct St {
     shots: HashMap<String, Bitmap>,
     icons: HashMap<String, Option<Bitmap>>,
     strip: Option<StripUi>,
+    drop_indicator: Option<Popup>,
     edge: Option<crate::strip::Strip>,
     fly: Option<Fly>,
     dying: Option<Popup>,
@@ -153,6 +165,7 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
                 shots: HashMap::new(),
                 icons: HashMap::new(),
                 strip: None,
+                drop_indicator: None,
                 edge: None,
                 fly: None,
                 dying: None,
@@ -322,6 +335,7 @@ impl St {
     }
 
     fn deactivate(&mut self) {
+        self.cancel_strip_drag();
         self.refused.clear();
         if !self.active && self.parked.is_empty() {
             return;
@@ -344,6 +358,7 @@ impl St {
         }
         let _ = std::fs::remove_file(parked_file());
         self.destroy_strip();
+        if let Some(p) = self.drop_indicator.take() { unsafe { let _ = DestroyWindow(p.hwnd); } }
         self.shots.clear();
         self.model = Stage::default();
         log::line("stage", "nonaktif");
@@ -354,6 +369,7 @@ impl St {
     }
 
     fn destroy_strip(&mut self) {
+        self.cancel_strip_drag();
         self.edge = None;
         if let Some(s) = self.strip.take() {
             let h = s.popup.hwnd;
@@ -361,6 +377,106 @@ impl St {
             unsafe {
                 let _ = DestroyWindow(h);
             }
+        }
+    }
+
+    fn ensure_drop_indicator(&mut self) {
+        if self.drop_indicator.is_some() { return; }
+        let glass = nacre_ui::glass::GlassParams::dark((10.0, 10.0), 0.0);
+        if let Ok(p) = Popup::new(&self.comp, w!("ArchytStageDrop"), Some(fly_proc), WS_EX_TRANSPARENT, glass) {
+            p.panel.set_rect(0.0, 0.0, 0.0, 0.0).ok();
+            self.drop_indicator = Some(p);
+        }
+    }
+
+    fn show_drop_indicator(&mut self, show: bool) {
+        if show {
+            self.ensure_drop_indicator();
+            if let Some(p) = self.drop_indicator.as_mut() {
+                let (sw, sh) = nacre_platform::sys::screen_size();
+                let strip = self.strip.as_ref().map(|s| s.popup.rect).unwrap_or((0,0,0,0));
+                let x = if strip.0 == 0 { strip.2 } else { 0 };
+                let width = (sw as i32 - strip.2).max(0);
+                if p.rect != (x, 0, width, sh as i32) {
+                    let _ = p.set_rect(x, 0, width, sh as i32);
+                    let _ = p.content.Children().map(|c| c.RemoveAll());
+                    let brush = self.comp.CreateColorBrushWithColor(windows::UI::Color { A: 230, R: 72, G: 190, B: 255 });
+                    if let Ok(brush) = brush {
+                        for (px, py, pw, ph) in [(0.0,0.0,width as f32,5.0),(0.0,(sh as f32)-5.0,width as f32,5.0),(0.0,0.0,5.0,sh as f32),(width as f32-5.0,0.0,5.0,sh as f32)] {
+                            if let Ok(v) = self.comp.CreateSpriteVisual() {
+                                let _ = v.SetBrush(&brush);
+                                let _ = v.SetSize(Vector2 { X: pw.max(0.0), Y: ph.max(0.0) });
+                                let _ = v.SetOffset(Vector3 { X: px, Y: py, Z: 0.0 });
+                                let _ = p.content.Children().and_then(|c| c.InsertAtTop(&v).map(|_| ()));
+                            }
+                        }
+                    }
+                }
+                p.show();
+            }
+        } else if let Some(p) = self.drop_indicator.as_ref() { p.hide(); }
+    }
+
+    fn cancel_strip_drag(&mut self) {
+        let hwnd = self.strip.as_ref().map(|s| s.popup.hwnd);
+        if let Some(st) = self.strip.as_mut() { st.drag = None; }
+        unsafe {
+            let _ = KillTimer(Some(self.ctl), T_DRAG);
+            if let Some(hwnd) = hwnd {
+                if GetCapture() == hwnd { let _ = ReleaseCapture(); }
+            }
+        }
+        self.show_drop_indicator(false);
+    }
+
+    fn begin_strip_drag(&mut self, x: f32, y: f32) {
+        let Some(st) = self.strip.as_mut() else { return };
+        let Some(i) = st.slots.iter().position(|sl| x >= sl.rect.0 - 8.0 && x < sl.rect.0 + sl.rect.2 + 8.0 && y >= sl.rect.1 && y < sl.rect.1 + sl.rect.3) else { return };
+        let mut pt = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut pt); let _ = SetCapture(st.popup.hwnd); SetTimer(Some(self.ctl), T_DRAG, 16, None); }
+        let Some(slot) = st.slots.get(i) else { return };
+        st.drag = Some(Drag { slot: i, apps: slot.apps.clone(), start: (pt.x, pt.y), active: false, over_stage: false });
+    }
+
+    fn poll_strip_drag(&mut self) {
+        let (Some(st), Some(drag)) = (self.strip.as_ref(), self.strip.as_ref().and_then(|s| s.drag.clone())) else { return };
+        if unsafe { GetAsyncKeyState(VK_ESCAPE.0 as i32) < 0 } || !drag.apps.iter().all(|a| {
+            self.model.strip.iter().any(|g| g == &drag.apps)
+                && self.parked.iter().any(|(p, app)| app == a && park::is_parked(p.hwnd) && unsafe { IsWindow(Some(HWND(p.hwnd as *mut _))).as_bool() })
+        }) {
+            self.cancel_strip_drag(); return;
+        }
+        let mut pt = POINT::default();
+        unsafe { let _ = GetCursorPos(&mut pt); }
+        let dx = pt.x as i64 - drag.start.0 as i64;
+        let dy = pt.y as i64 - drag.start.1 as i64;
+        let active = drag.active || dx*dx + dy*dy >= (nacre_core::stage::STRIP_DRAG_THRESHOLD_PX as i64).pow(2);
+        let (sw, sh) = nacre_platform::sys::screen_size();
+        let rect = st.popup.rect;
+        let over = active && nacre_core::stage::in_stage_drop_zone((pt.x, pt.y), (sw as i32, sh as i32), rect);
+        if let Some(s) = self.strip.as_mut() { if let Some(d) = s.drag.as_mut() { d.active = active; d.over_stage = over; } }
+        self.show_drop_indicator(over);
+    }
+
+    fn finish_strip_drag(&mut self, x: f32, y: f32) {
+        let Some(drag) = self.strip.as_ref().and_then(|s| s.drag.clone()) else { return };
+        self.cancel_strip_drag();
+        let mut pt = POINT::default(); unsafe { let _ = GetCursorPos(&mut pt); }
+        let same = self.strip.as_ref().and_then(|s| s.slots.get(drag.slot)).is_some_and(|sl| x >= sl.rect.0-8.0 && x < sl.rect.0+sl.rect.2+8.0 && y >= sl.rect.1 && y < sl.rect.1+sl.rect.3);
+        let (sw, sh) = nacre_platform::sys::screen_size();
+        let zone = if nacre_core::stage::in_stage_drop_zone((pt.x,pt.y),(sw as i32,sh as i32),self.strip.as_ref().map(|s|s.popup.rect).unwrap_or((0,0,0,0))) { nacre_core::stage::DropZone::Stage } else if same { nacre_core::stage::DropZone::SameCard } else { nacre_core::stage::DropZone::Other };
+        let shift = unsafe { GetKeyState(VK_SHIFT.0 as i32) < 0 };
+        use nacre_core::stage::{classify_strip_gesture, StripGesture};
+        match classify_strip_gesture(drag.start,(pt.x,pt.y),zone,shift,false) {
+            StripGesture::Click => self.focus_app(&drag.apps[0],0),
+            StripGesture::ShiftClick | StripGesture::MoveToStage => {
+                if self.model.strip.iter().any(|g| g == &drag.apps) && drag.apps.iter().all(|a| self.parked.iter().any(|(p,app)| app==a && park::is_parked(p.hwnd))) {
+                    let ch = self.model.add_to_stage(&drag.apps[0]);
+                    let wins = enumerate::list(std::process::id());
+                    self.apply(ch,&wins,0);
+                }
+            }
+            StripGesture::Cancel => {}
         }
     }
 
@@ -696,7 +812,7 @@ impl St {
         let Ok(popup) = Popup::new(&self.comp, w!("ArchytStageStrip"), Some(strip_proc), WINDOW_EX_STYLE(0), prefs::apply(base, &look)) else { return false };
         let dpi = unsafe { GetDpiForWindow(popup.hwnd) }.max(96) as f32 / 96.0;
         let _ = popup.panel.set_rect(0.0, 0.0, 0.0, 0.0);
-        self.strip = Some(StripUi { popup, dpi, w: 150.0 * dpi, slots: vec![], hover: None, tracking: false, shown: true, right: false });
+        self.strip = Some(StripUi { popup, dpi, w: 150.0 * dpi, slots: vec![], hover: None, tracking: false, shown: true, right: false, drag: None });
         self.edge = crate::strip::Strip::new(self.ctl, WM_EDGE_IN, WM_EDGE_OUT).ok();
         true
     }
@@ -1135,6 +1251,7 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                         }
                     });
                 }
+                T_DRAG => { with(|s| s.poll_strip_drag()); }
                 T_SHOT => {
                     with(|s| {
                         if s.active {
@@ -1187,6 +1304,7 @@ unsafe extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
     match msg {
         WM_MOUSEMOVE => {
             with(|s| {
+                if s.strip.as_ref().is_some_and(|st| st.drag.is_some()) { s.poll_strip_drag(); return; }
                 let Some(st) = s.strip.as_mut() else { return };
                 if !st.tracking {
                     let mut t = TRACKMOUSEEVENT { cbSize: std::mem::size_of::<TRACKMOUSEEVENT>() as u32, dwFlags: TME_LEAVE, hwndTrack: hwnd, dwHoverTime: 0 };
@@ -1201,6 +1319,7 @@ unsafe extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
         }
         WM_MOUSELEAVE => {
             with(|s| {
+                if s.strip.as_ref().is_some_and(|st| st.drag.is_some()) { return; }
                 if let Some(st) = s.strip.as_mut() {
                     st.tracking = false;
                 }
@@ -1211,22 +1330,12 @@ unsafe extern "system" fn strip_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             });
             LRESULT(0)
         }
+        WM_LBUTTONDOWN => { with(|s| s.begin_strip_drag(x,y)); LRESULT(0) }
         WM_LBUTTONUP => {
-            with(|s| {
-                let Some(st) = s.strip.as_ref() else { return };
-                let Some(sl) = st.slots.iter().find(|sl| x >= sl.rect.0 - 8.0 && x < sl.rect.0 + sl.rect.2 + 8.0 && y >= sl.rect.1 && y < sl.rect.1 + sl.rect.3) else { return };
-                let shift = windows::Win32::UI::Input::KeyboardAndMouse::GetKeyState(windows::Win32::UI::Input::KeyboardAndMouse::VK_SHIFT.0 as i32) < 0;
-                let apps = sl.apps.clone();
-                if shift {
-                    let ch = s.model.add_to_stage(&apps[0]);
-                    let wins = enumerate::list(std::process::id());
-                    s.apply(ch, &wins, 0);
-                } else {
-                    s.focus_app(&apps[0], 0);
-                }
-            });
+            with(|s| s.finish_strip_drag(x,y));
             LRESULT(0)
         }
+        WM_CANCELMODE | WM_CAPTURECHANGED => { with(|s| s.cancel_strip_drag()); LRESULT(0) }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
     }
