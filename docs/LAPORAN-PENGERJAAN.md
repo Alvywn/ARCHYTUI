@@ -15,6 +15,8 @@ Laporan ini merangkum pekerjaan bertahap sesuai permintaan proyek. Versi aplikas
 | 4d. Deck | Implementasi tersedia; perlu uji manual | Monitor utama/terpilih atau ikuti kursor untuk Smart/Overlay; taskbar dan guard tetap berlaku untuk semua monitor. |
 | 4e. Widgets, overlay | Sebagian besar diimplementasikan; perlu uji manual | Routing monitor untuk Quick Search, HUD, Screen Corners, dan widget; skala widget per-monitor DPI belum tervalidasi. |
 | 4f. Scene dan Overview | Selesai dengan pembatasan | Scene dinonaktifkan pada konfigurasi multi-monitor; Overview dibatasi ke monitor utama. |
+| Kenyamanan harian 1. World Clock DST | Selesai | Zona IANA mengikuti DST Windows; `widgets.txt` lama tetap terbaca. |
+| Kenyamanan harian 2. Aksi Screen Corners/Quick Search | Sebagian | Snap aktif-window dan validasi URL tersedia; konfigurasi skrip dan layout bernama belum tersedia. |
 
 ## Langkah 1 — Mode aman dan pemulihan
 
@@ -150,3 +152,17 @@ Commit: `1377083 feat(widgets): use IANA time zones for world clock`.
 **Verifikasi otomatis:** `cargo check --workspace` lulus; `cargo test --workspace` lulus (app 10, core 209, platform 19; core 1 dan platform 1 diabaikan); `cargo build --release` lulus; `cargo clippy -p nacre-core -p nacre-platform -p nacre-app --all-targets -- -A clippy::approx_constant` selesai. Ada warning lama di workspace, core, dan app; tidak ada warning yang berasal dari kode baru zona waktu. Unit test platform memakai tanggal UTC tetap dan API Calendar Windows untuk transisi London 2026-03-29 00:59/01:00 UTC, New York 2026-03-08 06:59/07:00 UTC, Jakarta, Kolkata (+05:30), dan Kathmandu (+05:45). Tes core juga memeriksa kalender UTC, sorting/label, offset pecahan, serta pemetaan nama lama.
 
 **Perlu uji manual:** tampilkan widget World Clock dan pastikan label/jam terbaca; bandingkan satu zona DST dengan jam Windows di sekitar perubahan DST aktual. Unit test memverifikasi konversi API pada timestamp tetap, tetapi tampilan aplikasi belum diklik manual. Aturan zona yang tersedia mengikuti database Windows yang terpasang.
+
+## Kenyamanan harian - Langkah 2: Screen Corners dan Quick Search
+
+**Status: Sebagian.** Aksi snap kiri, kanan, maksimum pada work area, dan tengah ditambahkan ke rotasi Screen Corners serta daftar Actions di Quick Search. Perhitungan geometri murni di `nacre-core` mencakup work area monitor dengan koordinat negatif. Implementasi Win32 menggunakan monitor tempat jendela foreground berada dan mengabaikan jendela milik ARCHYT supaya tidak mengganggu mekanisme pemulihan internal.
+
+URL bertipe skema hanya dibuka melalui allowlist `http`, `https`, dan `mailto`. Skema lain (termasuk `javascript:` dan `file:`), URL dengan whitespace/control characters, host kosong, dan URL dengan kredensial ditolak. Path program punya validator core yang mempertahankan spasi dan menolak path kosong, relatif, UNC, device, dan karakter pemisah shell yang berbahaya. Validator path tersebut belum dihubungkan ke Settings atau eksekusi karena editor Settings yang tersedia belum memiliki input path/argumen yang aman. Karena itu fitur run-script/program dan konfirmasi satu kali belum dibuat. Layout bernama dengan posisi relatif juga belum dibuat.
+
+Format pilihan lama di `settings.cfg` dan quick-key `actions.txt` tidak berubah; pilihan snap baru disimpan dengan key baru. Quick Search tetap menerima file path drive absolut untuk aksi pembuka file, dan URL berskema melewati validator sebelum dibuka.
+
+File diubah: `crates/core/src/monitor.rs`, `crates/core/src/settings.rs`, `crates/core/src/spotlight.rs`, `crates/core/src/i18n.rs`, `crates/platform/src/window_actions.rs`, `crates/platform/src/launch.rs`, `crates/platform/src/lib.rs`, `crates/app/src/hotcorners.rs`, `crates/app/src/settings_win.rs`, `crates/app/src/spotlight.rs`, `README.md`, dan `docs/PANDUAN.md`.
+
+**Verifikasi otomatis:** `cargo check --workspace` lulus; `cargo test --workspace` lulus (app 10, core 213, platform 19; 1 tes platform diabaikan); `cargo build --release` lulus; `cargo clippy --workspace --all-targets -- -A clippy::approx_constant` selesai. Warning yang tercetak berasal dari file/kode lama; kode baru tidak menambah warning yang teramati. Unit test meliputi zona URL aman/berbahaya, path Windows dengan spasi dan path terlarang, serta geometri snap pada monitor dengan koordinat negatif.
+
+**Perlu uji manual:** pilih setiap aksi snap dari Settings → Jendela → Screen Corners dan dari Quick Search → Aksi; uji aplikasi foreground pada monitor utama dan monitor kedua (termasuk monitor di kiri dengan koordinat negatif); pastikan URL `https://example.com` terbuka dan `javascript:`/`file:` tidak. Eksekusi skrip/program dan layout tersimpan belum dapat diuji karena belum diimplementasikan. Perilaku snap Windows nyata belum diverifikasi manual.

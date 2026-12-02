@@ -2491,6 +2491,10 @@ fn hot_label(a: nacre_core::settings::HotAction) -> &'static str {
         Stage => "Scene",
         Notifications => "Pusat Notifikasi",
         Lock => "Kunci Layar",
+        SnapLeft => "Susun Jendela ke Kiri",
+        SnapRight => "Susun Jendela ke Kanan",
+        SnapMaximize => "Maksimalkan Jendela",
+        SnapCenter => "Pusatkan Jendela",
     }
 }
 

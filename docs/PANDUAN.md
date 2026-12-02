@@ -280,9 +280,10 @@ App yang berjalan sebagai Administrator tidak bisa dipindah oleh proses biasa, j
 ## 10. Screen Corners
 
 Pengaturan → Jendela → **Screen Corners**. Klik tombol tiap sudut untuk berputar antar aksi: Tidak ada, Overview, Apps,
-Tampilkan Desktop, Scene, Pusat Notifikasi, Kunci Layar. Aksi berjalan setelah kursor diam di sudut sekitar 0,25 detik dan
-diabaikan saat tombol mouse ditekan, jadi aman saat menyeret jendela.
+Tampilkan Desktop, Scene, Pusat Notifikasi, Kunci Layar, susun jendela kiri/kanan, maksimalkan, dan pusatkan. Aksi berjalan setelah kursor diam di sudut sekitar 0,25 detik dan diabaikan saat tombol mouse ditekan, jadi aman saat menyeret jendela. Snap memakai area kerja monitor tempat jendela aktif berada, termasuk saat koordinat monitor bernilai negatif.
 Corner yang sama aktif di tiap monitor tersambung. Quick Search dan HUD volume/kecerahan ditempatkan pada monitor yang memuat kursor.
+
+Quick Search → **Aksi** juga menyediakan empat aksi snap tersebut. URL yang diketik pada mode Aksi dapat dipilih sebagai **Buka URL** dan hanya dibuka jika skemanya `http`, `https`, atau `mailto`; skema lain seperti `javascript:` dan `file:` ditolak. Aksi untuk menjalankan program/script dengan path dan argumen dari Settings serta layout jendela tersimpan belum tersedia.
 
 ## 11. Pengaturan
 
@@ -394,6 +395,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - Rail pada semua monitor belum tersedia; Rail memakai satu window. Monitor terpilih yang tidak lagi tersambung fallback ke monitor utama.
 - Penempatan Deck, Quick Search, HUD, widget, dan Screen Corners sudah memakai monitor target/kursor sesuai keterangannya di atas. Ukuran elemen belum diuji pada konfigurasi DPI campuran.
 - Jam Dunia memakai ID zona waktu IANA dan data zona waktu Windows, sehingga DST serta offset setengah/seperempat jam mengikuti tanggal. Layout widget lama tetap dibaca.
+- Snap jendela memakai area kerja monitor aktif; layout bernama dan aksi untuk menjalankan program/script belum tersedia. URL hanya bisa dibuka dari Quick Search dengan skema yang diizinkan.
 - Perilaku monitor fisik masih perlu uji manual pada Windows: satu monitor, dua monitor beda DPI, hot-plug, dan sleep/resume.
 - Safe mode tidak memuat Quick Panel, Quick Search, Scene, Widgets, dan overlay opsional lain. Reset layout baru diterapkan setelah ARCHYT dimulai ulang.
 

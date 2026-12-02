@@ -62,6 +62,10 @@ pub const ACTIONS: &[ActionDef] = &[
     ActionDef { id: "taskmgr", title: "Buka Task Manager", app: "Sistem", default_key: "" },
     ActionDef { id: "settings", title: "Buka Pengaturan Windows", app: "Pengaturan", default_key: "st" },
     ActionDef { id: "clearclip", title: "Hapus Riwayat Papan Klip", app: "ARCHYT", default_key: "" },
+    ActionDef { id: "snap_left", title: "Susun Jendela ke Kiri", app: "Jendela", default_key: "" },
+    ActionDef { id: "snap_right", title: "Susun Jendela ke Kanan", app: "Jendela", default_key: "" },
+    ActionDef { id: "snap_maximize", title: "Maksimalkan Jendela", app: "Jendela", default_key: "" },
+    ActionDef { id: "snap_center", title: "Pusatkan Jendela", app: "Jendela", default_key: "" },
 ];
 
 pub fn parse_quick_keys(text: &str) -> HashMap<String, String> {

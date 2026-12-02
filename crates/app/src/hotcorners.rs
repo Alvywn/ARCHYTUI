@@ -91,8 +91,8 @@ fn apply() {
                     ENTER_BASE + 2 * i as u32,
                     LEAVE_BASE + 2 * i as u32,
                 ) {
-                s.place(x, y, 3, 3);
-                s.set_visible(true);
+                    s.place(x, y, 3, 3);
+                    s.set_visible(true);
                     hc.strips[i].push(s);
                 }
             }
@@ -110,6 +110,18 @@ fn run(a: HotAction) {
         HotAction::Stage => prefs::update(|s| s.stage = !s.stage),
         HotAction::Notifications => keys::chord(&[keys::WIN, 0x4E]),
         HotAction::Lock => launch::run("rundll32.exe", "user32.dll,LockWorkStation"),
+        HotAction::SnapLeft => {
+            let _ = nacre_platform::window_actions::snap_foreground(nacre_core::monitor::SnapMode::Left);
+        }
+        HotAction::SnapRight => {
+            let _ = nacre_platform::window_actions::snap_foreground(nacre_core::monitor::SnapMode::Right);
+        }
+        HotAction::SnapMaximize => {
+            let _ = nacre_platform::window_actions::snap_foreground(nacre_core::monitor::SnapMode::Maximize);
+        }
+        HotAction::SnapCenter => {
+            let _ = nacre_platform::window_actions::snap_foreground(nacre_core::monitor::SnapMode::Center);
+        }
     }
 }
 

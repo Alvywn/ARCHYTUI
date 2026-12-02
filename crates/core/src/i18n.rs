@@ -22,6 +22,11 @@ impl Lang {
 }
 
 const EN: &[(&str, &str)] = &[
+    ("Buka URL", "Open URL"),
+    ("Susun Jendela ke Kiri", "Snap Window Left"),
+    ("Susun Jendela ke Kanan", "Snap Window Right"),
+    ("Maksimalkan Jendela", "Maximize Window"),
+    ("Pusatkan Jendela", "Center Window"),
     ("Singapura", "Singapore"),
     ("Pengaturan", "Settings"),
     ("Pengaturan ARCHYT…", "ARCHYT Settings…"),

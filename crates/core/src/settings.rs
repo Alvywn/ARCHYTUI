@@ -246,10 +246,14 @@ pub enum HotAction {
     Stage,
     Notifications,
     Lock,
+    SnapLeft,
+    SnapRight,
+    SnapMaximize,
+    SnapCenter,
 }
 
 impl HotAction {
-    pub const ALL: [HotAction; 7] = [
+    pub const ALL: [HotAction; 11] = [
         HotAction::None,
         HotAction::Mission,
         HotAction::Launchpad,
@@ -257,6 +261,10 @@ impl HotAction {
         HotAction::Stage,
         HotAction::Notifications,
         HotAction::Lock,
+        HotAction::SnapLeft,
+        HotAction::SnapRight,
+        HotAction::SnapMaximize,
+        HotAction::SnapCenter,
     ];
 
     pub fn parse(s: &str) -> Option<HotAction> {
@@ -273,6 +281,10 @@ impl HotAction {
             HotAction::Stage => "stage",
             HotAction::Notifications => "notifications",
             HotAction::Lock => "lock",
+            HotAction::SnapLeft => "snap_left",
+            HotAction::SnapRight => "snap_right",
+            HotAction::SnapMaximize => "snap_maximize",
+            HotAction::SnapCenter => "snap_center",
         }
     }
     pub fn next(self) -> HotAction {

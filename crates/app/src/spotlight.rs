@@ -999,9 +999,18 @@ impl Spot {
                         self.rows.push(self.action_row(i));
                     }
                 } else {
-                    let titles = |a: &model::ActionDef| action_title(a);
-                    for i in model::rank_actions(&q, &self.quick, &titles) {
-                        self.rows.push(self.action_row(i));
+                    if nacre_core::monitor::validate_action_url(&q).is_some() {
+                        self.rows.push(Row {
+                            kind: RKind::Web,
+                            title: prefs::tr("Buka URL").to_string(),
+                            sub: q.clone(),
+                            path: q.clone(),
+                        });
+                    } else {
+                        let titles = |a: &model::ActionDef| action_title(a);
+                        for i in model::rank_actions(&q, &self.quick, &titles) {
+                            self.rows.push(self.action_row(i));
+                        }
                     }
                 }
             }
@@ -2399,6 +2408,10 @@ fn run_action(id: &str) {
         "taskmgr" => launch::run("taskmgr.exe", ""),
         "settings" => launch::open("ms-settings:"),
         "clearclip" => clipboard::clear(),
+        "snap_left" => { let _ = nacre_platform::window_actions::snap_foreground(nacre_core::monitor::SnapMode::Left); }
+        "snap_right" => { let _ = nacre_platform::window_actions::snap_foreground(nacre_core::monitor::SnapMode::Right); }
+        "snap_maximize" => { let _ = nacre_platform::window_actions::snap_foreground(nacre_core::monitor::SnapMode::Maximize); }
+        "snap_center" => { let _ = nacre_platform::window_actions::snap_foreground(nacre_core::monitor::SnapMode::Center); }
         _ => {}
     }
 }
@@ -2406,7 +2419,15 @@ fn run_action(id: &str) {
 fn perform(r: Run) {
     match r {
         Run::Nothing => {}
-        Run::Open(p) => launch::open(&p),
+        Run::Open(p) => {
+            let b = p.as_bytes();
+            let drive_path = b.len() >= 3 && b[0].is_ascii_alphabetic() && b[1] == b':' && matches!(b[2], b'\\' | b'/');
+            if drive_path || !p.contains(':') {
+                launch::open(&p);
+            } else {
+                let _ = launch::open_validated_url(&p);
+            }
+        }
         Run::Action(id) => run_action(id),
         Run::Copy(t) => {
             clipboard::copy_text(&t);

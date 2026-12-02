@@ -60,6 +60,7 @@ It is one small native program: no Electron, no web view, no background services
   global hooks. The Windows taskbar stays visible.
 - **Display recovery**: after Windows reports a display change or a DPI change to a supported control window, visible
   ARCHYT windows left mostly off-screen are moved back onto the primary display.
+- **Window snapping**: Screen Corners and Quick Search can place the active window left, right, maximized to the monitor work area, or centered. Quick Search opens typed URLs only for `http`, `https` and `mailto` schemes.
 
 ### 🆕 New in 0.4.1
 
@@ -300,7 +301,7 @@ The glass pill at the top center of the screen. Choose **Visor** (attached to th
 
 - **Overview** (`Ctrl` + `↑`): every window and your virtual desktops at a glance.
 - **App Grid** (`Ctrl` + `Shift` + `Space` or the Deck button): a full‑screen grid of installed apps.
-- **Screen Corners**: move the pointer into a screen corner to run an action.
+- **Screen Corners**: move the pointer into a screen corner to run an action, including left/right snap, maximize, or center for the active window.
 - **Volume & brightness HUD**: a glass card with your output device name.
 
 <p align="center">
@@ -456,7 +457,7 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 - **Wi‑Fi menu shows only saved networks** — Windows needs *Location* allowed before apps can see nearby networks.
 - **A hotkey does nothing** — another program owns the shortcut (see `archyt.log`).
 
-**Known limitations**: dragging a Scene card onto the stage isn’t implemented (Shift‑click to group); Focus, Hotspot,
+**Known limitations**: saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Dragging a Scene card onto the stage isn’t implemented (Shift‑click to group); Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
 action); only Bluetooth audio devices connect from the menu;
 *Send to phone* sends files, not folders; World Clock rules come from the Windows timezone database; tested on Windows 11

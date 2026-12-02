@@ -208,6 +208,18 @@ pub fn open(path: &str) {
     });
 }
 
+/// Opens a URL only after the core allowlist accepts its scheme and syntax.
+pub fn open_validated_url(url: &str) -> bool {
+    if nacre_core::monitor::validate_action_url(url).is_none() {
+        return false;
+    }
+    let url = url.to_string();
+    off_thread(move || unsafe {
+        exec_file_verb(&url, "", SW_SHOWNORMAL.0, false);
+    });
+    true
+}
+
 fn open_taskmgr() {
     unsafe {
         if let Ok(hwnd) = FindWindowW(w!("TaskManagerWindow"), None) {
