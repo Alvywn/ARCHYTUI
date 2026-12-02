@@ -93,6 +93,7 @@ const T_DLDONE: usize = 18;
 const T_SEND: usize = 19;
 const T_SENDDONE: usize = 20;
 const T_TESTSEND: usize = 21;
+const T_SMART_DIAG_DONE: usize = 0x5A12;
 const SEND_IDLE: std::time::Duration = std::time::Duration::from_secs(15 * 60);
 
 struct SendSess {
@@ -317,6 +318,7 @@ pub struct Notch {
     shown: bool,
     starting: bool,
     overlap: overlap::Overlap,
+    smart_hide_started: Option<Instant>,
     grace: bool,
     edge_armed: bool,
     strip: Option<Strip>,
@@ -512,6 +514,7 @@ impl Notch {
                 shown: true,
                 starting: true,
                 overlap: overlap::Overlap::default(),
+                smart_hide_started: None,
                 grace: false,
                 edge_armed: false,
                 strip: None,
@@ -1943,12 +1946,27 @@ impl Notch {
             fullscreen: self.overlap.fullscreen,
             revealing: false,
         };
-        let hide = self.off || should_hide(self.vis, &inputs);
+        let policy_hide = should_hide(self.vis, &inputs);
+        let hide = self.off || policy_hide;
+        if self.vis == Vis::AutoHide && log::smart_diagnostics_enabled() {
+            let diag = overlap::evaluate_on_diagnostic(
+                tracker::external_foreground(),
+                std::process::id(),
+                self.pill_screen_rect(),
+                self.screen_rect,
+            );
+            crate::smartdiag::decision("Visor", self.screen_rect, self.overlap, policy_hide, self.off, &diag);
+        }
         if let Some(s) = &self.strip {
             s.set_visible(!self.overlap.fullscreen && !self.off);
         }
         if hide && self.shown {
             self.shown = false;
+            if self.vis == Vis::AutoHide && log::smart_diagnostics_enabled() {
+                self.smart_hide_started = Some(Instant::now());
+                log::smart_line("animation bar=Visor event=hide-start duration_ms=90");
+                timer(self.hwnd, T_SMART_DIAG_DONE, 110);
+            }
             let y = -(self.size.h + self.body.top_over + 8.0 * self.dpi);
             self.body.stage_y(y, 0.95, 90);
             if let Some(sh) = &self.shadow {
@@ -1958,6 +1976,10 @@ impl Notch {
             log::line("notch", "sembunyi");
         } else if !hide && !self.shown {
             self.shown = true;
+            if self.smart_hide_started.take().is_some() {
+                kill(self.hwnd, T_SMART_DIAG_DONE);
+                log::smart_line("animation bar=Visor event=hide-cancelled-before-diagnostic-completion");
+            }
             kill(self.hwnd, T_HIDEWIN);
             unsafe {
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
@@ -2035,6 +2057,7 @@ impl Notch {
         }
         if reserve != self.reserved {
             self.set_reserved(reserve);
+            crate::smartdiag::event("Visor-appbar-or-mode-change");
         }
         self.publish_notch();
         let _ = self
@@ -2274,6 +2297,15 @@ impl Notch {
                     }
                 }
             }
+            T_SMART_DIAG_DONE => {
+                kill(self.hwnd, T_SMART_DIAG_DONE);
+                if let Some(start) = self.smart_hide_started.take() {
+                    log::smart_line(&format!(
+                        "animation bar=Visor event=hide-finished elapsed_ms={}",
+                        start.elapsed().as_millis()
+                    ));
+                }
+            }
             _ => {}
         }
     }
@@ -2323,6 +2355,11 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if log::smart_diagnostics_enabled()
+        && nacre_platform::shell::appbar::is_callback_message(msg)
+    {
+        crate::smartdiag::event(&format!("Visor-appbar-callback code={:#x}", wp.0));
+    }
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_LBUTTONDOWN => {
@@ -2466,6 +2503,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            crate::smartdiag::event("Visor-display-or-DPI-change");
             timer(hwnd, T_RECONF, 500);
             crate::mainwin::notify_monitor_change();
             DefWindowProcW(hwnd, msg, wp, lp)
@@ -2478,6 +2516,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_SETTINGCHANGE => {
+            crate::smartdiag::event("Visor-WM_SETTINGCHANGE");
             with(hwnd, |d| d.refresh_tier());
             DefWindowProcW(hwnd, msg, wp, lp)
         }

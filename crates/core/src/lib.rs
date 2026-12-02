@@ -25,5 +25,6 @@ pub mod symbols;
 pub mod trash;
 pub mod update;
 pub mod visibility;
+pub mod smart_diag;
 pub mod widgets;
 pub mod widget_data;

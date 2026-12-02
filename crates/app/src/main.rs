@@ -34,6 +34,7 @@ mod topmost;
 mod macshortcuts;
 mod single_instance;
 mod updates;
+mod smartdiag;
 
 use nacre_core::visibility::policy::Mode;
 use nacre_platform::{log, shell::taskbar};
@@ -62,6 +63,7 @@ struct Args {
     glass: Option<Tier>,
     exit_after: Option<u32>,
     safe_mode: bool,
+    debug_smart: bool,
 }
 
 fn flag_value(v: &[String], name: &str) -> Option<String> {
@@ -92,6 +94,7 @@ fn parse_args() -> Args {
         }),
         exit_after: v.iter().position(|a| a == "--exit-after").and_then(|i| v.get(i + 1)).and_then(|s| s.parse().ok()),
         safe_mode: v.iter().any(|a| a == "--safe-mode"),
+        debug_smart: v.iter().any(|a| a == "--debug-smart"),
     }
 }
 
@@ -128,13 +131,14 @@ fn main() {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
     log::init(paths::log());
+    log::configure_smart_diagnostics(args.debug_smart && !args.safe_mode);
 
     let (mutex, event) = match single_instance::acquire() {
         single_instance::Role::Secondary => return,
         single_instance::Role::Primary(m, e) => (m, e),
     };
     let _keep = mutex;
-    log::line("start", &format!("hide={} demo={} safe={}", args.hide_taskbar, args.demo_surface, args.safe_mode));
+    log::line("start", &format!("hide={} demo={} safe={} debug_smart={}", args.hide_taskbar, args.demo_surface, args.safe_mode, args.debug_smart));
 
     taskbar::recover_leftover(&paths::marker());
     if args.safe_mode {
@@ -260,6 +264,8 @@ fn main() {
         services::init();
     }
     let _hud = if args.no_hud || args.safe_mode { None } else { hud::Hud::create(&host, args.glass).ok() };
+
+    smartdiag::snapshot("startup");
 
     let _demo = if args.demo_surface && !args.safe_mode { demo_surface(&host).ok() } else { None };
 

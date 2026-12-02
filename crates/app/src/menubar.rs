@@ -13,6 +13,7 @@ use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::Tier;
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::time::Instant;
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
@@ -42,6 +43,7 @@ const T_SIG: usize = 5;
 const T_HIDEWIN: usize = 6;
 const T_EDGE: usize = 7;
 const T_GRACE: usize = 8;
+const T_SMART_DIAG_DONE: usize = 0x5A11;
 const BAR_W: i32 = 600;
 const APP_W: i32 = 800;
 
@@ -100,6 +102,7 @@ struct Bar {
     edge_armed: bool,
     grace: bool,
     shown: bool,
+    smart_hide_started: Option<Instant>,
 }
 
 struct Ctl {
@@ -505,6 +508,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         edge_armed: false,
         grace: false,
         shown: true,
+        smart_hide_started: None,
     });
     bar.apply_bg();
     Ok(bar)
@@ -773,6 +777,7 @@ impl Bar {
                 shell::appbar::release_top();
             }
             services::post_island(crate::prefs::WM_PREFS);
+            crate::smartdiag::event("Rail-appbar-or-mode-change");
         }
         self.check_overlap();
         self.update_visibility();
@@ -788,11 +793,30 @@ impl Bar {
             revealing: false,
         };
         let hide = should_hide(self.mode, &inputs);
+        if self.mode == Mode::AutoHide && log::smart_diagnostics_enabled() {
+            let diag = overlap::evaluate_on_diagnostic(
+                tracker::external_foreground(),
+                std::process::id(),
+                (
+                    self.screen_rect.left,
+                    self.screen_rect.top,
+                    self.screen_rect.right,
+                    self.screen_rect.top + self.h,
+                ),
+                self.screen_rect,
+            );
+            crate::smartdiag::decision("Rail", self.screen_rect, self.overlap, hide, false, &diag);
+        }
         if let Some(s) = &self.strip {
             s.set_visible(!self.overlap.fullscreen);
         }
         if hide && self.shown {
             self.shown = false;
+            if self.mode == Mode::AutoHide && log::smart_diagnostics_enabled() {
+                self.smart_hide_started = Some(Instant::now());
+                log::smart_line("animation bar=Rail event=hide-start duration_ms=90");
+                unsafe { SetTimer(Some(self.popup.hwnd), T_SMART_DIAG_DONE, 110, None); }
+            }
             self.close_menu();
             self.popup
                 .slide_y(&self.comp, -(self.h as f32 + 4.0 * self.dpi), 0.95, 90);
@@ -802,6 +826,10 @@ impl Bar {
             log::line("menubar", "sembunyi");
         } else if !hide && !self.shown {
             self.shown = true;
+            if self.smart_hide_started.take().is_some() {
+                unsafe { let _ = KillTimer(Some(self.popup.hwnd), T_SMART_DIAG_DONE); }
+                log::smart_line("animation bar=Rail event=hide-cancelled-before-diagnostic-completion");
+            }
             unsafe {
                 let _ = KillTimer(Some(self.popup.hwnd), T_HIDEWIN);
             }
@@ -2143,6 +2171,11 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if log::smart_diagnostics_enabled()
+        && nacre_platform::shell::appbar::is_callback_message(msg)
+    {
+        crate::smartdiag::event(&format!("Rail-appbar-callback code={:#x}", wp.0));
+    }
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
@@ -2299,6 +2332,18 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             });
             LRESULT(0)
         }
+        WM_TIMER if wp.0 == T_SMART_DIAG_DONE => {
+            let _ = KillTimer(Some(hwnd), T_SMART_DIAG_DONE);
+            with_bar(|b| {
+                if let Some(start) = b.smart_hide_started.take() {
+                    log::smart_line(&format!(
+                        "animation bar=Rail event=hide-finished elapsed_ms={}",
+                        start.elapsed().as_millis()
+                    ));
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wp.0 == T_SIG => {
             with_bar(|b| {
                 let v = nacre_platform::wifi::link().map(|l| l.1);
@@ -2308,6 +2353,14 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                 }
             });
             LRESULT(0)
+        }
+        WM_SETTINGCHANGE => {
+            crate::smartdiag::event("Rail-WM_SETTINGCHANGE");
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            crate::smartdiag::event("Rail-display-or-DPI-change");
+            DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_TIMER => {
             let id = wp.0;

@@ -42,3 +42,29 @@ Belum dijalankan uji desktop untuk browser, Steam, Explorer, fullscreen video/ga
 - `crates/core/src/visibility/policy.rs`
 - `crates/app/src/dock/mod.rs` (pemeriksaan awal kemungkinan reservasi Dock)
 - `crates/app/src/main.rs` (pemulihan appbar saat keluar/mode aman)
+
+## Diagnostik opt-in `--debug-smart`
+
+Diagnostik tidak aktif secara default. Tutup ARCHYT yang sedang berjalan lebih dulu, lalu jalankan `archyt.exe --debug-smart` dari terminal atau ubah shortcut sementara untuk menambahkan argumen tersebut. `--safe-mode` menonaktifkan diagnostik walaupun kedua flag diberikan. Entri bertag `smart:` ditulis ke `%APPDATA%\ARCHYT\archyt.log`; bila `NACRE_CONFIG_DIR` dipakai, gunakan `archyt.log` pada direktori itu. Maksimal 200 entri Smart per proses. Setelah itu logging Smart berhenti hingga proses berikutnya.
+
+### Langkah reproduksi
+
+1. Jalankan ARCHYT dengan `--debug-smart`, pastikan Rail dan Visor memakai mode Pintar, lalu buka browser dan maksimalkan jendelanya.
+2. Catat apakah browser mencapai tepi fisik monitor atau berhenti pada area kerja; ulangi dengan restore, video fullscreen (F11), dan bila relevan aplikasi berbingkai kustom.
+3. Tutup aplikasi secara normal setelah reproduksi. Ambil `archyt.log`; cari `smart: decision`, `animation`, `snapshot`, `appbar-state`, dan `appbar-workarea`. Jangan sertakan log ke laporan publik tanpa memeriksa path `exe` karena dapat memuat nama akun atau lokasi instalasi.
+
+### Membaca entri
+
+- `decision` mencatat bar, mode Rail/Visor/Deck, `rcMonitor`, `rcWork`, selisih tiap sisi, metadata foreground dan kandidat yang dipakai evaluator (class, exe, rect, `IsZoomed`, `IsIconic`, style, caption/thickframe), hasil evaluator mentah, hasil overlap efektif yang dipakai bar, alasan klasifikasi, dan `should_hide`.
+- `fullscreen`, `captioned-maximized`, `zoomed-no-caption`, dan `custom-frame-maximized-heuristic` adalah label diagnostik. Label custom-frame adalah heuristik: frame yang meliputi `rcWork` saat `IsZoomed=false` tidak membuktikan aplikasi memang berada dalam status maximize.
+- `animation ... hide-start` dan `hide-finished` menunjukkan awal perubahan dan waktu timer diagnostik yang menandai akhir perkiraan animasi 90 ms. Timer Windows dapat terlambat; ini bukan callback selesai dari Composition API.
+- `appbar-state` mencatat handle slot TOP/BOTTOM yang dicatat ARCHYT. Slot BOTTOM menunjukkan reservasi Deck bila Deck menjadi pemiliknya; `taskbar_hidden` adalah status hide taskbar. Taskbar Windows dikelola Shell, bukan registrasi appbar ARCHYT.
+- `appbar-workarea`, `snapshot`, dan event `WM_SETTINGCHANGE` mencatat persegi monitor serta work area setelah start, perubahan posisi/registrasi appbar, broadcast setting, serta perubahan display/DPI.
+
+Contoh format (nilai contoh, bukan hasil uji desktop):
+
+```text
+1733200000123 pid=1234 smart: decision bar=Rail rail=Smart/reserve:false visor=Smart/reserve:false deck=AutoHide/enabled:true/appbar:false rcMonitor=0,0,1920,1080 rcWork=0,40,1920,1040 work_delta=L0 R0 T40 B40 source=foreground raw_overlap=false raw_fullscreen=false effective_overlap=false effective_fullscreen=false class=custom-frame-maximized-heuristic reason="bar_intersection=false" should_hide=false forced_off=false foreground=[hwnd=0x123,pid=5678,class="ExampleWindow",exe="C:\\Apps\\example.exe",rect=0,40,1920,1040,IsZoomed=false,IsIconic=false,style=0x0,caption=false,thickframe=false,exstyle=0x0] evaluated=[...]
+```
+
+`evaluate_on_diagnostic` mengulang pemeriksaan yang sama untuk mengambil metadata; hasilnya hanya dicatat dan tidak menjadi input keputusan. Klasifikasi diagnostik pure di `nacre-core::smart_diag` diuji untuk fullscreen penuh, jendela maximized bercaption, zoomed tanpa caption, dan frame kustom yang memenuhi work area.

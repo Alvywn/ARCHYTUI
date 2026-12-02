@@ -246,6 +246,22 @@ pub fn request_appbar_resync() {
     }
 }
 
+pub fn smart_diagnostics_state() -> String {
+    let hwnd = DOCK_HWND.load(Ordering::Relaxed);
+    if hwnd == 0 {
+        return "absent".into();
+    }
+    with_dock(HWND(hwnd as *mut _), |dock| {
+        format!(
+            "{:?}/enabled:{}/appbar:{}",
+            dock.opts.mode,
+            !dock.off,
+            dock.opts.appbar
+        )
+    })
+    .unwrap_or_else(|| "busy".into())
+}
+
 fn on_windows_changed() {
     let h = DOCK_HWND.load(Ordering::Relaxed);
     if h != 0 {
@@ -1281,6 +1297,7 @@ impl Dock {
             }
             self.sync_strip();
             self.update_visibility();
+            crate::smartdiag::event("Deck-appbar-or-mode-change");
             log::line("dock", &format!("perilaku → {mode:?} cadangan={appbar}"));
         }
         self.apply_metrics();
@@ -2337,6 +2354,11 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if log::smart_diagnostics_enabled()
+        && nacre_platform::shell::appbar::is_callback_message(msg)
+    {
+        crate::smartdiag::event(&format!("Deck-appbar-callback code={:#x}", wp.0));
+    }
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
@@ -2452,11 +2474,15 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
+            crate::smartdiag::event("Deck-display-or-DPI-change");
             timer(hwnd, TIMER_RECONF, 500);
             crate::mainwin::notify_monitor_change();
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_SETTINGCHANGE | WM_POWERBROADCAST => {
+            if msg == WM_SETTINGCHANGE {
+                crate::smartdiag::event("Deck-WM_SETTINGCHANGE");
+            }
             with_dock(hwnd, |d| d.refresh_tier());
             DefWindowProcW(hwnd, msg, wp, lp)
         }
