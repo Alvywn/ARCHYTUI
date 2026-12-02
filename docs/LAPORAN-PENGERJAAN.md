@@ -11,7 +11,10 @@ Laporan ini merangkum pekerjaan bertahap sesuai permintaan proyek. Versi aplikas
 | 3. Pusat notifikasi | Tidak layak saat ini | `UserNotificationListener` mensyaratkan capability manifest paket, sementara ARCHYT merupakan executable unpackaged. Implementasi dilewati sesuai instruksi. |
 | 4a. Inventaris dan abstraksi monitor | Selesai | Mencatat asumsi layar utama dan menambah inventaris monitor Windows serta geometri murni. |
 | 4b. Perubahan layar dan DPI | Implementasi selesai; perlu uji manual | Menambahkan debounce pesan perubahan, sinkronisasi appbar/taskbar, dan pemulihan jendela ARCHYT yang nyaris di luar layar. |
-| 4c–4f | Belum dimulai | Pemilihan monitor dan penempatan per fitur masih tertunda. |
+| 4c. Rail dan Visor | Sebagian | Monitor utama/terpilih tersedia; mode Rail di semua monitor memerlukan refaktor state multi-window. |
+| 4d. Deck | Implementasi tersedia; perlu uji manual | Monitor utama/terpilih atau ikuti kursor untuk Smart/Overlay; taskbar dan guard tetap berlaku untuk semua monitor. |
+| 4e. Widgets, overlay | Sebagian besar diimplementasikan; perlu uji manual | Routing monitor untuk Quick Search, HUD, Screen Corners, dan widget; skala widget per-monitor DPI belum tervalidasi. |
+| 4f. Scene dan Overview | Selesai dengan pembatasan | Scene dinonaktifkan pada konfigurasi multi-monitor; Overview dibatasi ke monitor utama. |
 
 ## Langkah 1 — Mode aman dan pemulihan
 
