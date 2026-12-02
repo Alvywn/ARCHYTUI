@@ -525,12 +525,13 @@ impl Cc {
                 Some(false) => off.to_string(),
                 _ => "-".to_string(),
             },
-            Kind::Hotspot | Kind::Share => prefs::tr("Buka Pengaturan").to_string(),
+            Kind::Hotspot | Kind::Share | Kind::Airplane | Kind::Focus => {
+                prefs::tr("Buka Pengaturan Windows").to_string()
+            }
             Kind::Battery => match nacre_platform::sys::battery() {
                 Some((p, ch)) => format!("{p}%{}", if ch { " \u{26A1}" } else { "" }),
                 None => "-".to_string(),
             },
-            Kind::Focus => prefs::tr("Fokus").to_string(),
             _ => String::new(),
         }
     }

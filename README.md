@@ -453,7 +453,8 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 - **A hotkey does nothing** — another program owns the shortcut (see `archyt.log`).
 
 **Known limitations**: dragging a Scene card onto the stage isn’t implemented (Shift‑click to group); Focus, Hotspot,
-Nearby Sharing and Airplane mode open the matching Windows Settings page; only Bluetooth audio devices connect from the menu;
+Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
+action); only Bluetooth audio devices connect from the menu;
 *Send to phone* sends files, not folders; the World Clock uses fixed time zones without daylight saving; tested on Windows 11
 with a single primary display. Layout resets take effect after restarting ARCHYT. Safe mode does not load Quick Panel, Quick
 Search, Scene, Widgets or the other optional overlays.

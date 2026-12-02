@@ -208,7 +208,7 @@ Bila ada app yang sedang memakai **mikrofon** (titik oranye) atau **kamera** (ti
 - badge **−** menghapus modul; seret modul ke modul lain untuk menukar urutan; **Selesai** menyimpan.
 - Galeri dikelompokkan per kategori (Konektivitas, Layar & Kecerahan, Suara, dan seterusnya) dengan kolom cari dan sidebar berikon warna. Klik kontrol untuk menambahkannya.
 - **Klik kanan** modul (di mode edit) untuk mengubah ukuran: **Kecil** (bulat), **Sedang** (kapsul), atau **Besar** (2×2). Slider dan Playing berukuran tetap.
-- Fokus, Hotspot, Berbagi Terdekat, dan Mode Pesawat membuka halaman pengaturan Windows yang sesuai.
+- Fokus, Hotspot, Berbagi Terdekat, dan Mode Pesawat membuka halaman pengaturan Windows yang sesuai. Pada kartu berukuran sedang atau besar, statusnya bertuliskan **Buka Pengaturan Windows**.
 
 **HUD volume dan kecerahan:** saat Anda menekan tombol volume/kecerahan, kapsul kaca muncul di kanan atas (di bawah Rail). Judulnya nama perangkat keluaran yang sedang dipakai (mis. "Headphones") atau "Layar" untuk kecerahan, di bawahnya slider tipis dengan ikon di kedua ujung dan 16 titik skala. Bisa diseret dan hilang sendiri.
 
