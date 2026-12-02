@@ -18,8 +18,14 @@ pub struct Watcher {
 }
 
 fn ids(selector: windows_core::Result<windows_core::HSTRING>) -> Vec<windows_core::HSTRING> {
-    let Ok(sel) = selector else { return vec![] };
-    let Some(list) = DeviceInformation::FindAllAsyncAqsFilter(&sel).ok().and_then(|o| o.join().ok()) else { return vec![] };
+    let Ok(sel) = selector else {
+        crate::log::line("bluetooth", "selector perangkat tidak tersedia");
+        return vec![];
+    };
+    let Some(list) = DeviceInformation::FindAllAsyncAqsFilter(&sel).ok().and_then(|o| o.join().ok()) else {
+        crate::log::line("bluetooth", "enumerasi perangkat gagal; buka Windows Settings untuk memeriksa Bluetooth");
+        return vec![];
+    };
     (0..list.Size().unwrap_or(0)).filter_map(|i| list.GetAt(i).ok()).filter_map(|d| d.Id().ok()).collect()
 }
 

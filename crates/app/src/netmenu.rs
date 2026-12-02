@@ -293,19 +293,23 @@ impl Net {
     fn bt_items(&self) -> Vec<Item> {
         let on = self.radio.bluetooth;
         let mut v = vec![Item::switch(ID_TOGGLE, "Bluetooth", on == Some(true))];
-        if on != Some(false) {
-            v.push(Item::heading(prefs::tr("Perangkat")));
-            match &self.devices {
-                None => v.push(Item::heading(prefs::tr("Mencari perangkat…"))),
-                Some(d) if d.is_empty() => v.push(Item::heading(prefs::tr("Tidak ada perangkat"))),
-                Some(d) => v.extend(d.iter().take(12).enumerate().map(|(i, dev)| {
-                    let it = Item::action(ID_DEV0 + i, &dev.name, true).with_lead(device_sym(dev.kind), dev.connected);
-                    match self.pending {
-                        Some((a, want, _)) if a == dev.addr && dev.audio => it.with_accel(prefs::tr(if want { "Menyambung…" } else { "Memutus…" })).keep_open(),
-                        _ if dev.audio => it.keep_open(),
-                        _ => it,
-                    }
-                })),
+        match on {
+            Some(false) => v.push(Item::heading(prefs::tr("Bluetooth mati. Aktifkan di Windows Settings."))),
+            None => v.push(Item::heading(prefs::tr("Status Bluetooth tidak tersedia. Periksa Windows Settings."))),
+            Some(true) => {
+                v.push(Item::heading(prefs::tr("Perangkat")));
+                match &self.devices {
+                    None => v.push(Item::heading(prefs::tr("Mencari perangkat…"))),
+                    Some(d) if d.is_empty() => v.push(Item::heading(prefs::tr("Tidak ada perangkat atau daftar tidak tersedia"))),
+                    Some(d) => v.extend(d.iter().take(12).enumerate().map(|(i, dev)| {
+                        let it = Item::action(ID_DEV0 + i, &dev.name, true).with_lead(device_sym(dev.kind), dev.connected);
+                        match self.pending {
+                            Some((a, want, _)) if a == dev.addr && dev.audio => it.with_accel(prefs::tr(if want { "Menyambung…" } else { "Memutus…" })).keep_open(),
+                            _ if dev.audio => it.keep_open(),
+                            _ => it.with_accel(prefs::tr("Kelola di Windows Settings")),
+                        }
+                    })),
+                }
             }
         }
         v.push(Item::separator());
@@ -366,14 +370,19 @@ impl Net {
             }
             i if i >= ID_DEV0 => {
                 let dev = self.devices.as_ref().and_then(|d| d.get(i - ID_DEV0)).cloned();
-                if let Some(dev) = dev.filter(|d| d.audio && d.addr != 0) {
-                    if self.pending.is_none() {
-                        let want = !dev.connected;
-                        if let Some(w) = &self.watcher {
-                            let _ = w.commands.send(bt::Cmd::Audio(dev.addr, want));
+                if let Some(dev) = dev {
+                    if dev.audio && dev.addr != 0 {
+                        if self.pending.is_none() {
+                            let want = !dev.connected;
+                            if let Some(w) = &self.watcher {
+                                let _ = w.commands.send(bt::Cmd::Audio(dev.addr, want));
+                            }
+                            self.pending = Some((dev.addr, want, std::time::Instant::now()));
+                            self.render();
                         }
-                        self.pending = Some((dev.addr, want, std::time::Instant::now()));
-                        self.render();
+                    } else {
+                        self.close();
+                        launch::open("ms-settings:bluetooth");
                     }
                     return;
                 }

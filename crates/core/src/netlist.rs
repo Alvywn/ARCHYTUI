@@ -172,6 +172,13 @@ mod tests {
     }
 
     #[test]
+    fn connected_devices_sort_before_disconnected_then_by_name() {
+        let d = |name: &str, connected| Device { name: name.into(), connected, ..Default::default() };
+        let m = merge_devices(vec![d("zebra", false), d("Mouse", true), d("keyboard", false)]);
+        assert_eq!(m.iter().map(|d| d.name.as_str()).collect::<Vec<_>>(), ["Mouse", "keyboard", "zebra"]);
+    }
+
+    #[test]
     fn address_from_filter_path() {
         let p = r"{2}.\\?\bthenum#{0000110b-0000-1000-8000-00805f9b34fb}_vid&0001004c_pid&200e_ver&0300#8&2f1c8c4d&0&9C3E53ABCDEF_C00000000#{6994ad04-93ef-11d0-a3cc-00a0c9223196}\wavespeaker";
         assert_eq!(bt_addr_from_path(p), Some(0x9C3E53ABCDEF));

@@ -203,7 +203,7 @@ lingkaran ikonnya untuk menyalakan/mematikan, dan klik bagian lain modul (atau k
 animasi yang sama seperti Quick Panel (sudutnya sebesar kartu slider Suara/Layar). Menu Bluetooth menampilkan perangkat yang sudah
 dipasangkan (lingkaran biru = tersambung). Klik **headphone atau speaker** untuk langsung menyambung/memutusnya (label
 "Menyambung…" / "Memutus…" tampil sampai selesai, menu tetap terbuka). Perangkat lain (keyboard, mouse, ponsel) membuka
-Pengaturan Bluetooth Windows, karena Windows hanya menyediakan cara sambung langsung untuk perangkat audio. Kenop slider berupa pil putih; selama diseret ia berubah jadi kaca bening dan sedikit membesar ("tetes air"), sama seperti slider di Visor. Tombol bulat di kanan modul **Suara** membuka pemilih keluaran suara Windows (speaker/headphone, sama dengan Win+Ctrl+V).
+Pengaturan Bluetooth Windows; baris perangkat non-audio juga menampilkan penanda **Kelola di Windows Settings**. ARCHYT mengirim perintah sambung/putus hanya untuk perangkat audio yang dikenali, sedangkan pairing dan koneksi perangkat lain dikelola Windows. Kenop slider berupa pil putih; selama diseret ia berubah jadi kaca bening dan sedikit membesar ("tetes air"), sama seperti slider di Visor. Tombol bulat di kanan modul **Suara** membuka pemilih keluaran suara Windows (speaker/headphone, sama dengan Win+Ctrl+V).
 
 Bila ada app yang sedang memakai **mikrofon** (titik oranye) atau **kamera** (titik hijau), namanya tampil sebagai chip kecil di atas modul. Klik chip untuk membuka pengaturan privasi mikrofon/kamera Windows. ARCHYT hanya membaca catatan pemakaian milik Windows; ia tidak mengakses mikrofon atau kamera.
 
