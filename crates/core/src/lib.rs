@@ -14,6 +14,7 @@ pub mod mission;
 pub mod netlist;
 pub mod notch;
 pub mod marker;
+pub mod monitor;
 pub mod search;
 pub mod settings;
 pub mod spotlight;

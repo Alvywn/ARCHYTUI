@@ -19,6 +19,7 @@ pub mod lyrics;
 pub mod media;
 pub mod menus;
 pub mod media_fake;
+pub mod monitor;
 pub mod log;
 pub mod osd;
 pub mod pick;
