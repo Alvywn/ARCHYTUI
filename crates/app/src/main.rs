@@ -1,6 +1,7 @@
 #![windows_subsystem = "windows"]
 
 mod controlcenter;
+mod appearance_bundle;
 mod dock;
 mod fx;
 mod hud;

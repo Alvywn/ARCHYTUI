@@ -6,6 +6,25 @@ use windows::Win32::Graphics::Imaging::{
 use windows::Win32::System::Com::{CoCreateInstance, CLSCTX_INPROC_SERVER};
 use windows::Win32::UI::Shell::SHCreateMemStream;
 
+pub fn png_dimensions(bytes: &[u8]) -> Option<(u32, u32)> {
+    if bytes.len() < 24 || !bytes.starts_with(b"\x89PNG\r\n\x1a\n") || &bytes[12..16] != b"IHDR" {
+        return None;
+    }
+    unsafe {
+        // SAFETY: The in-memory stream borrows only the supplied byte slice for this call; WIC interfaces release via COM RAII.
+        let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;
+        let stream = SHCreateMemStream(Some(bytes))?;
+        let decoder = factory.CreateDecoderFromStream(&stream, std::ptr::null(), WICDecodeMetadataCacheOnDemand).ok()?;
+        let frame = decoder.GetFrame(0).ok()?;
+        let (mut width, mut height) = (0u32, 0u32);
+        frame.GetSize(&mut width, &mut height).ok()?;
+        if width == 0 || height == 0 || width > 512 || height > 512 {
+            return None;
+        }
+        Some((width, height))
+    }
+}
+
 pub fn decode_square(bytes: &[u8], px: u32) -> Option<Bitmap> {
     unsafe {
         let factory: IWICImagingFactory = CoCreateInstance(&CLSID_WICImagingFactory, None, CLSCTX_INPROC_SERVER).ok()?;

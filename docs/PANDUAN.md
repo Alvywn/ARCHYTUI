@@ -298,13 +298,17 @@ Jendela Pengaturan ARCHYT bergaya panel pengaturan modern: sidebar berikon warna
 | **Deck** | Aktifkan Deck, perilaku, penempatan monitor, ikon seragam, ukuran ikon, jarak, zoom, jarak dari tepi, kebulatan sudut |
 | **Visor** | Aktifkan Visor, perilaku, kebulatan sudut, buka otomatis saat kursor di Visor |
 | **Rail** | Aktifkan Rail, monitor utama/terpilih, pemilih perangkat layar, latar (Transparan, Terang, Gelap, Material), jam 24 jam |
-| **Tampilan** | Kartu pratinjau **Otomatis · Terang · Gelap**; **Tema**: warna aksen (Multiwarna = ikut warna aksen Windows, lalu 8 warna), kartu **gaya ikon & widget** Bawaan · Gelap · Bening · Berwarna dengan pilihan Terang · Gelap · Otomatis, warna tint, paket ikon; **Kaca**: material global (Blur, Crystal, Hitam buram), material Visor, tingkat blur, transparansi, refraksi tepi kaca |
+| **Tampilan** | Kartu pratinjau **Otomatis · Terang · Gelap**; **Tema**: warna aksen (Multiwarna = ikut warna aksen Windows, lalu 8 warna), kartu **gaya ikon & widget** Bawaan · Gelap · Bening · Berwarna dengan pilihan Terang · Gelap · Otomatis, warna tint, paket ikon; **Kaca**: material global (Blur, Crystal, Hitam buram), material Visor, tingkat blur, transparansi, refraksi tepi kaca; ekspor/impor tema dan paket ikon serta reset tampilan |
 | **Scene** | Semua pengaturan Scene |
 | **Screen Corners** | Aksi untuk empat screen corner |
 | **Quick Search** | Riwayat Papan Klip |
 | **Pemulihan** | Ekspor/impor setelan, pulihkan jendela/taskbar/ikon desktop, reset layout dengan backup, dan diagnosis log |
 
 Perubahan setelan langsung berlaku; perubahan layout dari impor perlu restart ARCHYT. Di **Pengaturan → Pemulihan**, pilih **Ekspor setelan…** untuk membuat satu file `.archyt`, atau **Impor setelan…** untuk memvalidasi dan meninjau file sebelum diterapkan. Impor membuat file `*.bak` sebelum mengganti file yang ada, mempertahankan pilihan privasi/jaringan di perangkat ini, dan meminta konfirmasi tambahan bila bundle berisi path program untuk Rail. File bundle dibatasi 8 MiB; path program tidak dieksekusi saat impor.
+
+Di **Pengaturan → Tampilan → Tema dan paket ikon**, Anda dapat mengekspor atau mengimpor tema dan paket ikon `.archyt`, lalu memilih **Kembali ke tema bawaan**. Tema hanya memuat warna aksen bawaan, mode terang/gelap, material, blur, transparansi, radius, refraksi, pelat/gaya ikon, dan gaya widget. Skala UI, monitor, toggle fitur, persetujuan jaringan, font, dan path berkas tetap lokal. Impor tema menampilkan jumlah nilai yang berubah dan meminta konfirmasi; sebelum reset, ARCHYT juga meminta konfirmasi. Tema yang diimpor disimpan lokal di `%APPDATA%\ARCHYT\themes`.
+
+Paket ikon hanya menerima PNG untuk alias ARCHYT yang dikenal; setiap file maksimal 256 KiB, sumber maksimal 512×512, dan seluruh bundle tetap dibatasi 8 MiB. Pratinjau impor menampilkan nama serta dimensi ikon. WIC harus berhasil mendekode seluruh gambar sebelum konfirmasi. Saat diterapkan, folder paket sebelumnya dipertahankan sebagai backup `*.bak`. Pengaturan **Paket ikon** tetap menentukan apakah paket aktif; impor tidak mengubah status toggle. Untuk membuat paket sendiri, letakkan PNG bernama sesuai alias di `%APPDATA%\ARCHYT\iconpack`, lalu pilih **Ekspor paket ikon…**. Tidak ada font, kode, URL, atau path eksternal di bundle.
 
 Berkas konfigurasi ada di folder `%APPDATA%\ARCHYT`:
 

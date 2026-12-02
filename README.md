@@ -63,6 +63,7 @@ It is one small native program: no Electron, no web view, no background services
 - **Window snapping**: Screen Corners and Quick Search can place the active window left, right, maximized to the monitor work area, or centered. Quick Search opens typed URLs only for `http`, `https` and `mailto` schemes.
 - **Clipboard history**: pin and search copied text; image previews are optional and memory-only. Saving pinned text to disk is a separate opt-in, off by default.
 - **Settings bundles**: export and import configuration from *Settings → Recovery* with versioned `.archyt` files, validation, a preview, local privacy preservation, and `*.bak` backups.
+- **Shareable themes and icon packs**: appearance-only themes and PNG icon packs use the same versioned `.archyt` container. Imports are previewed, checked against allowlists, and kept local; theme values exclude device and privacy choices.
 
 ### 🆕 New in 0.4.1
 
@@ -121,6 +122,7 @@ Every part of ARCHYT is independent. Keep only the pieces you like:
 | Window animations | *Settings → General → Window animations* |
 | Recent apps in the Deck | *Settings → Deck → Recent apps* |
 | Recovery and settings export/import | *Settings → Recovery* |
+| Themes and icon packs | *Settings → Appearance → Themes and icon packs* |
 | GitHub update checks | Settings → General → About (off by default) |
 | Send to phone | *Settings → Visor → Activity → Send to phone over QR* |
 
@@ -359,6 +361,7 @@ Everything ARCHYT knows stays on your PC, in `%APPDATA%\ARCHYT`.
 - **Read‑only, on demand**: saved Wi‑Fi network names and signal strength, Bluetooth devices, calendar events, download
   progress (file names and sizes only), and which apps use the microphone / camera. ARCHYT never reads your location.
 - **Settings bundles** stay on your PC. Export omits clipboard data, notes, logs, window recovery markers, device-specific monitor selection, and network/privacy consent. Import validates each value, asks before applying, asks again before importing Rail program paths, and keeps the device's network/privacy choices.
+- **Themes and icon packs** stay on your PC under `%APPDATA%\ARCHYT\themes` and `%APPDATA%\ARCHYT\iconpack`. Theme files contain only allowlisted appearance values. Icon pack files contain PNG bytes for known ARCHYT aliases; imports are decoded by WIC and do not accept paths, scripts, or network URLs. No data is sent online.
 - **Clipboard history** is optional. Unpinned text stays in memory for 8 hours; pins stay until unpinned or cleared. Saving pins as plain text requires a separate opt-in and confirmation, off by default. Optional image previews stay in memory only (up to 10 thumbnails) and are removed when ARCHYT exits. Password-manager clipboard entries remain excluded.
 - A keyboard hook is used **only** to catch `Alt+Tab` while Scene is on. Keystrokes are never logged or sent.
 - Release builds are checked so that they contain no paths or user names from the developer’s PC.
@@ -466,7 +469,7 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 - **Wi‑Fi menu shows only saved networks** — Windows needs *Location* allowed before apps can see nearby networks.
 - **A hotkey does nothing** — another program owns the shortcut (see `archyt.log`).
 
-**Known limitations**: saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Automatic update installation requires a signed `SHA256SUMS.txt` release manifest; releases built without `ARCHYT_UPDATE_SIGNING_KEY` only notify and link to the release page. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
+**Known limitations**: theme sharing covers the curated settings listed in [`THEME-INVENTORY.md`](docs/THEME-INVENTORY.md); fonts and external image paths are not included. Icon packs support only the built-in alias allowlist, PNG files up to 256 KiB each, and bundle-size limits. Saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Automatic update installation requires a signed `SHA256SUMS.txt` release manifest; releases built without `ARCHYT_UPDATE_SIGNING_KEY` only notify and link to the release page. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
 action); only Bluetooth audio devices connect from the menu;
 *Send to phone* sends folders as stored (uncompressed) ZIP archives, limited to 5,000 files, 4 GB, and 64 levels; changed or missing files are omitted, with up to 200 names in `ARCHYT-INCOMPLETE.txt` and details in `archyt.log`. Empty subfolders are not represented and ZIP64 is not supported. World Clock rules come from the Windows timezone database; tested on Windows 11

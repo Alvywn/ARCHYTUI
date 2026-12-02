@@ -169,6 +169,11 @@ enum Action {
     RecoveryOpenFolder,
     SettingsExport,
     SettingsImport,
+    ThemeExport,
+    ThemeImport,
+    ThemeReset,
+    IconpackExport,
+    IconpackImport,
     MonitorScope(nacre_core::settings::MonitorScope),
     MonitorNext,
     DockMonitor(nacre_core::settings::DockMonitorMode),
@@ -1840,6 +1845,16 @@ impl Win {
                             ),
                         ],
                     ),
+                    (
+                        Some(prefs::tr("Tema dan paket ikon")),
+                        vec![
+                            RowDef::Pick(prefs::tr("Ekspor tema…"), prefs::tr("Ekspor").to_string(), Action::ThemeExport),
+                            RowDef::Pick(prefs::tr("Impor tema…"), prefs::tr("Impor").to_string(), Action::ThemeImport),
+                            RowDef::Pick(prefs::tr("Kembali ke tema bawaan"), prefs::tr("Pulihkan").to_string(), Action::ThemeReset),
+                            RowDef::Pick(prefs::tr("Ekspor paket ikon…"), prefs::tr("Ekspor").to_string(), Action::IconpackExport),
+                            RowDef::Pick(prefs::tr("Impor paket ikon…"), prefs::tr("Impor").to_string(), Action::IconpackImport),
+                        ],
+                    ),
                 ]
             }
             5 => vec![
@@ -2845,6 +2860,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 Some(Action::SettingsExport) => crate::settings_bundle::export(hwnd),
                 Some(Action::SettingsImport) => crate::settings_bundle::import(hwnd),
+                Some(Action::ThemeExport) => crate::appearance_bundle::export_theme(hwnd),
+                Some(Action::ThemeImport) => crate::appearance_bundle::import_theme(hwnd),
+                Some(Action::ThemeReset) => crate::appearance_bundle::reset_theme(hwnd),
+                Some(Action::IconpackExport) => crate::appearance_bundle::export_iconpack(hwnd),
+                Some(Action::IconpackImport) => crate::appearance_bundle::import_iconpack(hwnd),
                 Some(Action::RecoveryReset) => {
                     let body = HSTRING::from(prefs::tr(
                         "Reset akan membuat backup dan menghapus tiga file layout. Lanjutkan?",

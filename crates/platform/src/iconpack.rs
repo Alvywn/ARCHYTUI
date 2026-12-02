@@ -126,6 +126,13 @@ pub fn count() -> usize {
     with(|s| s.index.len())
 }
 
+pub fn refresh() {
+    with(|s| {
+        s.index = s.dir.as_deref().filter(|dir| dir.is_dir()).map(scan).unwrap_or_default();
+        s.cache.clear();
+    });
+}
+
 fn exe_stem(path: &str) -> String {
     let file = path.rsplit(['\\', '/']).next().unwrap_or(path).to_lowercase();
     file.strip_suffix(".exe").unwrap_or(&file).to_string()

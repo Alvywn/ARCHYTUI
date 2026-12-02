@@ -68,6 +68,9 @@ pub enum BundleError {
     InvalidWidget,
     InvalidAction,
     UnsafeProgramPath,
+    InvalidTheme,
+    InvalidIconpack,
+    IconTooLarge,
 }
 
 impl fmt::Display for BundleError {
@@ -91,6 +94,11 @@ impl fmt::Display for BundleError {
             Self::InvalidWidget => "format posisi widget tidak valid",
             Self::InvalidAction => "format shortcut Quick Search tidak valid",
             Self::UnsafeProgramPath => "path program tidak aman untuk diimpor",
+            Self::InvalidTheme => "data tema tidak sesuai allowlist atau rentang",
+            Self::InvalidIconpack => {
+                "paket ikon bukan PNG yang valid atau berisi nama ikon tak dikenal"
+            }
+            Self::IconTooLarge => "ukuran ikon atau paket ikon melewati batas",
         })
     }
 }
@@ -220,6 +228,335 @@ pub struct SettingsPlan {
     pub files: BTreeMap<String, String>,
     pub changed_settings: usize,
     pub program_paths: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct ThemePlan {
+    pub settings: Settings,
+    pub changed_settings: usize,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IconAsset {
+    /// Slug lowercase dari daftar ikon ARCHYT yang diizinkan.
+    pub name: String,
+    pub png: Vec<u8>,
+}
+
+const THEME_KEYS: &[&str] = &[
+    "theme",
+    "accent",
+    "dock_material",
+    "notch_material",
+    "blur",
+    "transparency",
+    "dock_round",
+    "notch_round",
+    "menubar_material",
+    "menubar_style",
+    "refraction",
+    "dock_plates",
+    "icon_style",
+    "icon_tint",
+    "icon_variant",
+    "widget_style",
+];
+
+const ICON_NAMES: &[(&str, &str)] = &[
+    ("finder", "Finder"),
+    ("calculator", "Calculator"),
+    ("textedit", "TextEdit"),
+    ("activity-monitor", "Activity Monitor"),
+    ("terminal", "Terminal"),
+    ("system-settings", "System Settings"),
+    ("screenshot", "Screenshot"),
+    ("magnifier", "Magnifier"),
+    ("font-book", "Font Book"),
+    ("system-information", "System Information"),
+    ("stickies", "Stickies"),
+    ("music", "Music"),
+    ("screen-sharing", "Screen Sharing"),
+    ("voice-memos", "Voice Memos"),
+    ("clock", "Clock"),
+    ("mail", "Mail"),
+    ("calendar", "Calendar"),
+    ("maps", "Maps"),
+    ("photos", "Photos"),
+    ("tv", "TV"),
+    ("weather", "Weather"),
+    ("news", "News"),
+    ("app-store", "App Store"),
+    ("tips", "Tips"),
+    ("photo-booth", "Photo Booth"),
+    ("iphone-mirroring", "iPhone Mirroring"),
+    ("reminders", "Reminders"),
+    ("contacts", "Contacts"),
+    ("games", "Games"),
+    ("apps", "Apps"),
+];
+
+const ICON_CHUNK_BYTES: usize = 1024;
+const MAX_ICON_BYTES: usize = 256 * 1024;
+const PNG_SIGNATURE: &[u8; 8] = b"\x89PNG\r\n\x1a\n";
+
+pub fn icon_filename(slug: &str) -> Option<&'static str> {
+    ICON_NAMES
+        .iter()
+        .find(|(key, _)| *key == slug)
+        .map(|(_, name)| *name)
+}
+
+pub fn icon_names() -> &'static [(&'static str, &'static str)] {
+    ICON_NAMES
+}
+
+fn png_header_dimensions(png: &[u8]) -> Option<(u32, u32)> {
+    if png.len() < 24 || &png[..8] != PNG_SIGNATURE || &png[12..16] != b"IHDR" {
+        return None;
+    }
+    let w = u32::from_be_bytes(png[16..20].try_into().ok()?);
+    let h = u32::from_be_bytes(png[20..24].try_into().ok()?);
+    (w > 0 && h > 0 && w <= 512 && h <= 512).then_some((w, h))
+}
+
+fn validate_icon_asset(icon: &IconAsset) -> Result<(), BundleError> {
+    if icon_filename(&icon.name).is_none() {
+        return Err(BundleError::InvalidIconpack);
+    }
+    if icon.png.len() > MAX_ICON_BYTES {
+        return Err(BundleError::IconTooLarge);
+    }
+    png_header_dimensions(&icon.png).ok_or(BundleError::InvalidIconpack)?;
+    Ok(())
+}
+
+pub fn theme_settings(settings: &Settings) -> Result<BTreeMap<String, String>, BundleError> {
+    let pairs = settings_pairs(&settings.serialize())?;
+    Ok(pairs
+        .into_iter()
+        .filter(|(key, _)| THEME_KEYS.contains(&key.as_str()))
+        .filter(|(key, _)| key != "accent" || settings.accent != crate::settings::ACCENT_MULTI)
+        .collect())
+}
+
+pub fn overlay_theme_settings(current_text: &str, settings: &Settings) -> Result<String, BundleError> {
+    let replacements = theme_settings(settings)?;
+    let mut seen = HashSet::new();
+    let mut lines = Vec::new();
+    for line in current_text.lines() {
+        let Some((key, _)) = line.split_once('=') else {
+            lines.push(line.to_string());
+            continue;
+        };
+        if let Some(value) = replacements.get(key) {
+            if seen.insert(key.to_string()) {
+                lines.push(format!("{key}={value}"));
+            }
+        } else {
+            lines.push(line.to_string());
+        }
+    }
+    for (key, value) in replacements {
+        if seen.insert(key.clone()) {
+            lines.push(format!("{key}={value}"));
+        }
+    }
+    Ok(format!("{}\n", lines.join("\n")))
+}
+
+pub fn encode_theme_bundle(settings: &Settings) -> Result<Vec<u8>, BundleError> {
+    let body = theme_settings(settings)?
+        .into_iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    encode_bundle(&Bundle {
+        bundle_type: BundleType::Theme,
+        sections: vec![BundleSection {
+            name: "appearance".into(),
+            body,
+        }],
+    })
+}
+
+pub fn plan_theme_import(bundle: &Bundle, current: &Settings) -> Result<ThemePlan, BundleError> {
+    if bundle.bundle_type != BundleType::Theme
+        || bundle.sections.len() != 1
+        || bundle.sections[0].name != "appearance"
+    {
+        return Err(BundleError::InvalidTheme);
+    }
+    let mut incoming = BTreeMap::new();
+    for line in bundle.sections[0]
+        .body
+        .lines()
+        .filter(|line| !line.is_empty() && !line.starts_with('#'))
+    {
+        let (key, value) = line.split_once('=').ok_or(BundleError::InvalidTheme)?;
+        if !THEME_KEYS.contains(&key) {
+            return Err(BundleError::InvalidTheme);
+        }
+        if incoming
+            .insert(key.to_string(), value.to_string())
+            .is_some()
+        {
+            return Err(BundleError::DuplicateKey);
+        }
+        if key == "accent" && value.parse::<u8>().ok().filter(|n| *n <= 7).is_none()
+            || matches!(key, "blur" | "transparency" | "dock_round" | "notch_round")
+                && value.parse::<u8>().ok().filter(|n| *n <= 100).is_none()
+            || key == "icon_tint" && value.parse::<u8>().ok().filter(|n| *n <= 4).is_none()
+            || key == "icon_variant" && value.parse::<u8>().ok().filter(|n| *n <= 2).is_none()
+            || key == "widget_style" && value.parse::<u8>().ok().filter(|n| *n <= 1).is_none()
+        {
+            return Err(BundleError::InvalidTheme);
+        }
+        canonical_setting(key, value).map_err(|_| BundleError::InvalidTheme)?;
+    }
+    if incoming.is_empty() {
+        return Err(BundleError::InvalidTheme);
+    }
+    let mut merged = settings_pairs(&current.serialize())?;
+    let mut changed_settings = 0;
+    for (key, value) in incoming {
+        if merged.get(&key) != Some(&value) {
+            changed_settings += 1;
+        }
+        merged.insert(key, value);
+    }
+    let text = merged
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    Ok(ThemePlan {
+        settings: Settings::parse(&text),
+        changed_settings,
+    })
+}
+
+pub fn reset_theme(current: &Settings) -> ThemePlan {
+    let current_pairs = settings_pairs(&current.serialize()).unwrap_or_default();
+    let defaults = settings_pairs(&Settings::default().serialize()).unwrap_or_default();
+    let mut merged = current_pairs;
+    let mut changed_settings = 0;
+    for key in THEME_KEYS {
+        if let Some(value) = defaults.get(*key) {
+            if merged.get(*key) != Some(value) {
+                changed_settings += 1;
+            }
+            merged.insert((*key).to_string(), value.clone());
+        }
+    }
+    let text = merged
+        .iter()
+        .map(|(key, value)| format!("{key}={value}"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    ThemePlan {
+        settings: Settings::parse(&text),
+        changed_settings,
+    }
+}
+
+pub fn encode_iconpack_bundle(icons: &[IconAsset]) -> Result<Vec<u8>, BundleError> {
+    if icons.is_empty() || icons.len() > ICON_NAMES.len() {
+        return Err(BundleError::InvalidIconpack);
+    }
+    let mut unique = HashSet::new();
+    let mut total = 0usize;
+    let mut lines = Vec::new();
+    for icon in icons {
+        validate_icon_asset(icon)?;
+        if !unique.insert(icon.name.as_str()) {
+            return Err(BundleError::DuplicateKey);
+        }
+        total = total
+            .checked_add(icon.png.len())
+            .ok_or(BundleError::TooLarge)?;
+        if total > MAX_BUNDLE_BYTES {
+            return Err(BundleError::TooLarge);
+        }
+        for (index, chunk) in icon.png.chunks(ICON_CHUNK_BYTES).enumerate() {
+            let hex = chunk
+                .iter()
+                .map(|byte| format!("{byte:02X}"))
+                .collect::<String>();
+            lines.push(format!("{}.{index:04}={hex}", icon.name));
+        }
+    }
+    encode_bundle(&Bundle {
+        bundle_type: BundleType::Iconpack,
+        sections: vec![BundleSection {
+            name: "icons".into(),
+            body: lines.join("\n"),
+        }],
+    })
+}
+
+pub fn parse_iconpack_bundle(bundle: &Bundle) -> Result<Vec<IconAsset>, BundleError> {
+    if bundle.bundle_type != BundleType::Iconpack
+        || bundle.sections.len() != 1
+        || bundle.sections[0].name != "icons"
+    {
+        return Err(BundleError::InvalidIconpack);
+    }
+    let mut chunks: BTreeMap<String, BTreeMap<usize, Vec<u8>>> = BTreeMap::new();
+    for line in bundle.sections[0]
+        .body
+        .lines()
+        .filter(|line| !line.is_empty())
+    {
+        let (key, value) = line.split_once('=').ok_or(BundleError::InvalidIconpack)?;
+        let (slug, index) = key.rsplit_once('.').ok_or(BundleError::InvalidIconpack)?;
+        if icon_filename(slug).is_none()
+            || index.len() != 4
+            || !index.bytes().all(|b| b.is_ascii_digit())
+            || value.is_empty()
+            || value.len() > ICON_CHUNK_BYTES * 2
+            || value.len() % 2 != 0
+        {
+            return Err(BundleError::InvalidIconpack);
+        }
+        let mut decoded = Vec::with_capacity(value.len() / 2);
+        for pair in value.as_bytes().chunks(2) {
+            let hex = std::str::from_utf8(pair).map_err(|_| BundleError::InvalidIconpack)?;
+            decoded.push(u8::from_str_radix(hex, 16).map_err(|_| BundleError::InvalidIconpack)?);
+        }
+        if chunks
+            .entry(slug.into())
+            .or_default()
+            .insert(
+                index.parse().map_err(|_| BundleError::InvalidIconpack)?,
+                decoded,
+            )
+            .is_some()
+        {
+            return Err(BundleError::DuplicateKey);
+        }
+    }
+    if chunks.is_empty() {
+        return Err(BundleError::InvalidIconpack);
+    }
+    let mut output = Vec::with_capacity(chunks.len());
+    let mut total = 0usize;
+    for (name, parts) in chunks {
+        if parts.keys().copied().ne(0..parts.len()) {
+            return Err(BundleError::InvalidIconpack);
+        }
+        let mut png = Vec::new();
+        for bytes in parts.into_values() {
+            png.extend_from_slice(&bytes);
+        }
+        total = total.checked_add(png.len()).ok_or(BundleError::TooLarge)?;
+        let icon = IconAsset { name, png };
+        validate_icon_asset(&icon)?;
+        if total > MAX_BUNDLE_BYTES {
+            return Err(BundleError::TooLarge);
+        }
+        output.push(icon);
+    }
+    Ok(output)
 }
 
 const SETTINGS_KEYS: &[&str] = &[
@@ -715,6 +1052,152 @@ mod tests {
         assert_eq!(
             encode_settings_bundle(&Settings::default(), bad).unwrap_err(),
             BundleError::UnsafeProgramPath
+        );
+    }
+
+    fn png_header(width: u32, height: u32) -> Vec<u8> {
+        let mut png = b"\x89PNG\r\n\x1a\n\0\0\0\rIHDR".to_vec();
+        png.extend_from_slice(&width.to_be_bytes());
+        png.extend_from_slice(&height.to_be_bytes());
+        png
+    }
+
+    #[test]
+    fn theme_bundle_only_imports_allowlisted_appearance_values() {
+        let source = Settings::parse(
+            "accent=2\ntheme=dark\ndock_round=80\nui_scale=150%\nupdate_check=true\n",
+        );
+        let encoded = encode_theme_bundle(&source).unwrap();
+        let text = std::str::from_utf8(&encoded).unwrap();
+        assert!(text.contains("accent=2"));
+        assert!(!text.contains("ui_scale"));
+        assert!(!text.contains("update_check"));
+        let current = Settings {
+            update_check: false,
+            ui_scale: 125,
+            ..Settings::default()
+        };
+        let plan = plan_theme_import(&parse_bundle(&encoded).unwrap(), &current).unwrap();
+        assert_eq!(plan.settings.theme, source.theme);
+        assert_eq!(plan.settings.accent, source.accent);
+        assert_eq!(plan.settings.dock_round, source.dock_round);
+        assert_eq!(plan.settings.ui_scale, current.ui_scale);
+        assert_eq!(plan.settings.update_check, current.update_check);
+        assert_eq!(plan.changed_settings, 3);
+
+        let reset = reset_theme(&Settings {
+            theme: crate::settings::Theme::Dark,
+            dock_round: 90,
+            ui_scale: 150,
+            update_check: true,
+            ..Settings::default()
+        });
+        assert_eq!(reset.settings.theme, Settings::default().theme);
+        assert_eq!(reset.settings.dock_round, Settings::default().dock_round);
+        assert_eq!(reset.settings.ui_scale, 150);
+        assert!(reset.settings.update_check);
+    }
+
+    #[test]
+    fn theme_bundle_rejects_unknown_keys_and_out_of_range_values() {
+        let mut bundle = parse_bundle(&encode_theme_bundle(&Settings::default()).unwrap()).unwrap();
+        bundle.sections[0].body = "dock_round=101".into();
+        assert_eq!(
+            plan_theme_import(&bundle, &Settings::default()).unwrap_err(),
+            BundleError::InvalidTheme
+        );
+        bundle.sections[0].body = "program_path=C:\\evil.exe".into();
+        assert_eq!(
+            plan_theme_import(&bundle, &Settings::default()).unwrap_err(),
+            BundleError::InvalidTheme
+        );
+        bundle.sections[0].body = "accent=2\naccent=3".into();
+        assert_eq!(
+            plan_theme_import(&bundle, &Settings::default()).unwrap_err(),
+            BundleError::DuplicateKey
+        );
+    }
+
+    #[test]
+    fn theme_overlay_preserves_unknown_and_private_local_settings() {
+        let current = Settings {
+            accent: crate::settings::ACCENT_MULTI,
+            update_check: true,
+            lyrics_online: false,
+            ..Settings::default()
+        };
+        let disk = "custom_future_setting=keep\nupdate_check=true\nlyrics_online=false\naccent=255\ndock_round=20\n";
+        let next = Settings {
+            theme: crate::settings::Theme::Dark,
+            dock_round: 80,
+            ..current
+        };
+        let text = overlay_theme_settings(disk, &next).unwrap();
+        assert!(text.contains("custom_future_setting=keep"));
+        assert!(text.contains("update_check=true"));
+        assert!(text.contains("lyrics_online=false"));
+        assert!(text.contains("accent=255"));
+        assert!(text.contains("dock_round=80"));
+        assert_eq!(text.matches("dock_round=").count(), 1);
+    }
+
+    #[test]
+    fn iconpack_bundle_round_trips_only_safe_png_names_and_chunks() {
+        let mut png = png_header(128, 128);
+        png.extend(std::iter::repeat_n(0xA5, 2500));
+        let icons = vec![IconAsset {
+            name: "finder".into(),
+            png,
+        }];
+        let bytes = encode_iconpack_bundle(&icons).unwrap();
+        let parsed = parse_iconpack_bundle(&parse_bundle(&bytes).unwrap()).unwrap();
+        assert_eq!(parsed, icons);
+        assert_eq!(icon_filename("finder"), Some("Finder"));
+        assert_eq!(icon_filename("../../evil"), None);
+    }
+
+    #[test]
+    fn iconpack_rejects_unknown_names_bad_dimensions_and_oversized_icons() {
+        let unknown = IconAsset {
+            name: "browser".into(),
+            png: png_header(32, 32),
+        };
+        assert_eq!(
+            encode_iconpack_bundle(&[unknown]).unwrap_err(),
+            BundleError::InvalidIconpack
+        );
+        let too_wide = IconAsset {
+            name: "finder".into(),
+            png: png_header(513, 32),
+        };
+        assert_eq!(
+            encode_iconpack_bundle(&[too_wide]).unwrap_err(),
+            BundleError::InvalidIconpack
+        );
+        let too_large = IconAsset {
+            name: "finder".into(),
+            png: png_header(32, 32)
+                .into_iter()
+                .chain(std::iter::repeat_n(0, MAX_ICON_BYTES))
+                .collect(),
+        };
+        assert_eq!(
+            encode_iconpack_bundle(&[too_large]).unwrap_err(),
+            BundleError::IconTooLarge
+        );
+
+        let mut bundle = parse_bundle(
+            &encode_iconpack_bundle(&[IconAsset {
+                name: "finder".into(),
+                png: png_header(32, 32),
+            }])
+            .unwrap(),
+        )
+        .unwrap();
+        bundle.sections[0].body.push_str("\n../../evil.0000=00");
+        assert_eq!(
+            parse_iconpack_bundle(&bundle).unwrap_err(),
+            BundleError::InvalidIconpack
         );
     }
 }

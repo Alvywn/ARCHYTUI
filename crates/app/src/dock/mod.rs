@@ -294,6 +294,23 @@ pub fn sync_visibility() {
     }
 }
 
+pub fn refresh_iconpack() {
+    let settings = crate::prefs::get();
+    let directory = paths::config_dir().join("iconpack");
+    nacre_platform::iconpack::configure(&directory, settings.icon_pack);
+    nacre_platform::iconpack::refresh();
+    let hwnd = HWND(DOCK_HWND.load(Ordering::Relaxed) as *mut _);
+    if hwnd.0.is_null() {
+        return;
+    }
+    let _ = with_dock(hwnd, |dock| {
+        dock.surfaces.clear();
+        dock.requested.clear();
+        dock.signature.clear();
+        dock.refresh_windows();
+    });
+}
+
 pub fn cli_commands(hwnd: HWND, add: Option<String>, icon: Option<(String, String)>) {
     with_dock(hwnd, |d| {
         if let Some(p) = add {

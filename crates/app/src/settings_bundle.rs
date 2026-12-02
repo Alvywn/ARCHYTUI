@@ -106,7 +106,7 @@ fn stage_file(target: &Path, contents: &[u8], staged: &mut Vec<PathBuf>) -> std:
     Ok(())
 }
 
-fn apply_files(files: &std::collections::BTreeMap<String, String>) -> std::io::Result<()> {
+pub(crate) fn apply_files(files: &std::collections::BTreeMap<String, String>) -> std::io::Result<()> {
     let dir = crate::paths::config_dir();
     fs::create_dir_all(&dir)?;
     let mut staged = Vec::new();
