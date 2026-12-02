@@ -70,6 +70,7 @@ hanya disembunyikan selama ARCHYT berjalan (bisa dimatikan di Pengaturan → Umu
 - **Tooltip** nama ikon berekor kecil yang menunjuk ke ikon.
 - **Tempat sampah** ada di ujung kanan Deck dengan ikon kaca: kosong, atau berisi gumpalan kertas bila Recycle Bin ada isinya (diperbarui tiap beberapa detik). Klik kanan untuk membuka atau mengosongkannya (Windows tetap meminta konfirmasi). Bila pack ikonmu punya ikon tempat sampah, ikon pack yang dipakai.
 - **Mode Deck** (tetap, menimpa, sembunyi otomatis, sentuh tepi) ada di halaman **Deck**. Material permukaan (Blur, Crystal, atau Hitam buram) dan tema terang/gelap diatur sekali untuk semua permukaan di halaman **Tampilan**.
+- **Penempatan Deck** ada di halaman Deck: monitor utama, monitor terpilih, atau ikuti monitor di bawah kursor saat mode Smart/Overlay.
 - **Efek minimize** (Pengaturan → Deck): **Funnel** (bawaan; jendela mengalir seperti corong ke ikonnya di Deck dan keluar lagi saat ikon diklik) atau **Skala** (mengecil lurus ke ikon, lebih singkat). Animasi minimize, buka, dan tutup jendela dapat dimatikan di Pengaturan → Umum; bayangan jendela aktif di Pengaturan → Jendela.
 
 **Gaya ikon:** Pengaturan → Tampilan → *Gaya ikon* mengubah semua ikon Deck, tombol Apps, dan grid Apps: **Gelap** menggelapkan latar ikon, **Bening** membuatnya abu-abu kaca tembus pandang, **Berwarna** memetakan warna ikon ke satu warna tint (Biru, Ungu, Merah Muda, Oranye, Hijau). Ikon yang Anda ganti sendiri tidak ikut berubah.
@@ -78,6 +79,8 @@ hanya disembunyikan selama ARCHYT berjalan (bisa dimatikan di Pengaturan → Umu
 
 Pil kecil di tengah atas layar dengan bayangan tipis di bawahnya. Materialnya (**Blur**, **Crystal**, atau **Hitam**)
 dipilih lewat *Material Visor* di Pengaturan → Tampilan; teksnya selalu putih.
+
+Rail dan Visor memakai pilihan **Monitor utama** atau **Monitor terpilih** di Pengaturan -> Rail. Tombol **Layar terpilih** berputar di antara nama perangkat monitor yang tersambung. Jika layar terpilih dicabut, keduanya kembali ke monitor utama. Rail saat ini hanya berjalan pada satu layar; mode Rail di semua monitor belum tersedia.
 
 **Saat diam** Visor menampilkan **sapaan & info** yang berganti pelan tiap ±9 detik: sapaan ("Selamat malam, Rani",
 hanya tulisan di tengah), jam, tanggal, dan baterai (ikon di kiri, nilai di kanan). Di Pengaturan → Visor → *Saat Visor
@@ -279,6 +282,7 @@ App yang berjalan sebagai Administrator tidak bisa dipindah oleh proses biasa, j
 Pengaturan → Jendela → **Screen Corners**. Klik tombol tiap sudut untuk berputar antar aksi: Tidak ada, Overview, Apps,
 Tampilkan Desktop, Scene, Pusat Notifikasi, Kunci Layar. Aksi berjalan setelah kursor diam di sudut sekitar 0,25 detik dan
 diabaikan saat tombol mouse ditekan, jadi aman saat menyeret jendela.
+Corner yang sama aktif di tiap monitor tersambung. Quick Search dan HUD volume/kecerahan ditempatkan pada monitor yang memuat kursor.
 
 ## 11. Pengaturan
 
@@ -287,9 +291,9 @@ Jendela Pengaturan ARCHYT bergaya panel pengaturan modern: sidebar berikon warna
 | Halaman | Isi |
 |---|---|
 | **Umum** | Bahasa (Indonesia/English), jalankan saat login, sembunyikan taskbar Windows, sembunyikan ikon desktop, selalu di atas jendela layar penuh, animasi jendela, bayangan jendela aktif |
-| **Deck** | Aktifkan Deck, perilaku, ikon seragam, ukuran ikon, jarak, zoom, jarak dari tepi, kebulatan sudut |
+| **Deck** | Aktifkan Deck, perilaku, penempatan monitor, ikon seragam, ukuran ikon, jarak, zoom, jarak dari tepi, kebulatan sudut |
 | **Visor** | Aktifkan Visor, perilaku, kebulatan sudut, buka otomatis saat kursor di Visor |
-| **Rail** | Aktifkan Rail, latar (Transparan, Terang, Gelap, Material), jam 24 jam |
+| **Rail** | Aktifkan Rail, monitor utama/terpilih, pemilih perangkat layar, latar (Transparan, Terang, Gelap, Material), jam 24 jam |
 | **Tampilan** | Kartu pratinjau **Otomatis · Terang · Gelap**; **Tema**: warna aksen (Multiwarna = ikut warna aksen Windows, lalu 8 warna), kartu **gaya ikon & widget** Bawaan · Gelap · Bening · Berwarna dengan pilihan Terang · Gelap · Otomatis, warna tint, paket ikon; **Kaca**: material global (Blur, Crystal, Hitam buram), material Visor, tingkat blur, transparansi, refraksi tepi kaca |
 | **Scene** | Semua pengaturan Scene |
 | **Screen Corners** | Aksi untuk empat screen corner |
@@ -302,6 +306,7 @@ Semua perubahan langsung berlaku. Berkas konfigurasi ada di folder `%APPDATA%\AR
 |---|---|
 | `settings.cfg` | Pengaturan (teks `kunci=nilai`) |
 | `pins.txt` | App yang disematkan di Deck |
+| `widgets.txt` | Posisi widget dan nama perangkat monitor; format lama tanpa nama perangkat tetap dibaca |
 | `icons.txt` dan folder `icons\` | Ikon kustom |
 | `cc_layout.txt` | Susunan modul Quick Panel |
 | `stage_exclude.txt` | Program yang dikecualikan dari Scene |
@@ -386,8 +391,9 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - Setelah Windows melaporkan perubahan layar atau skala pada Rail, Visor, HUD, atau widget, jendela ARCHYT yang hampir seluruhnya di luar semua layar tersambung dipindahkan ke area kerja monitor utama.
 - Scene dinonaktifkan sementara ketika lebih dari satu monitor tersambung. Jika monitor kedua dipasang saat Scene aktif, Scene keluar dan memulihkan jendela yang dikelolanya agar tidak memarkir jendela di luar monitor.
 - Overview hanya menampilkan jendela yang titik tengahnya berada di monitor utama. Overview yang terbuka ditutup saat konfigurasi monitor berubah agar tidak memakai geometri layar lama.
-- Penempatan per-monitor untuk Rail, Visor, Deck, Widgets, HUD, Screen Corners, dan Quick Search belum tersedia. Posisi tetap mengikuti perilaku layar utama yang lama; penyimpanan widget per nama perangkat juga belum tersedia.
-- Diuji pada Windows 11 dengan satu layar utama.
+- Rail pada semua monitor belum tersedia; Rail memakai satu window. Monitor terpilih yang tidak lagi tersambung fallback ke monitor utama.
+- Penempatan Deck, Quick Search, HUD, widget, dan Screen Corners sudah memakai monitor target/kursor sesuai keterangannya di atas. Ukuran elemen belum diuji pada konfigurasi DPI campuran.
+- Perilaku monitor fisik masih perlu uji manual pada Windows: satu monitor, dua monitor beda DPI, hot-plug, dan sleep/resume.
 - Safe mode tidak memuat Quick Panel, Quick Search, Scene, Widgets, dan overlay opsional lain. Reset layout baru diterapkan setelah ARCHYT dimulai ulang.
 
 ## 16. Mencopot pemasangan

@@ -1,7 +1,7 @@
 use crate::prefs;
 use crate::strip::Strip;
 use nacre_core::settings::HotAction;
-use nacre_platform::{keys, launch, log, sys};
+use nacre_platform::{keys, launch, log};
 use std::cell::RefCell;
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -15,7 +15,7 @@ const T_DWELL: usize = 10;
 
 struct Corners {
     hwnd: HWND,
-    strips: [Option<Strip>; 4],
+    strips: [Vec<Strip>; 4],
 }
 
 thread_local! {
@@ -26,9 +26,32 @@ pub fn init() -> windows_core::Result<()> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("ArchytHotCorners");
-        RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(proc), hInstance: hi, lpszClassName: class, ..Default::default() });
-        let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("archyt-hc"), WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi), None)?;
-        HC.with(|c| *c.borrow_mut() = Some(Corners { hwnd, strips: [None, None, None, None] }));
+        RegisterClassW(&WNDCLASSW {
+            lpfnWndProc: Some(proc),
+            hInstance: hi,
+            lpszClassName: class,
+            ..Default::default()
+        });
+        let hwnd = CreateWindowExW(
+            WINDOW_EX_STYLE(0),
+            class,
+            w!("archyt-hc"),
+            WS_POPUP,
+            0,
+            0,
+            0,
+            0,
+            Some(HWND_MESSAGE),
+            None,
+            Some(hi),
+            None,
+        )?;
+        HC.with(|c| {
+            *c.borrow_mut() = Some(Corners {
+                hwnd,
+                strips: std::array::from_fn(|_| Vec::new()),
+            })
+        });
         prefs::listen(hwnd);
     }
     apply();
@@ -41,22 +64,37 @@ pub fn raise() {
 
 fn apply() {
     let hot = prefs::get().hot;
-    let (sw, sh) = sys::screen_size();
+    let monitors = nacre_platform::monitor::enumerate();
     HC.with(|c| {
         let mut g = c.borrow_mut();
         let Some(hc) = g.as_mut() else { return };
         for i in 0..4 {
+            hc.strips[i].clear();
             if hot[i] == HotAction::None {
-                hc.strips[i] = None;
                 continue;
             }
-            if hc.strips[i].is_none() {
-                hc.strips[i] = Strip::new(hc.hwnd, ENTER_BASE + 2 * i as u32, LEAVE_BASE + 2 * i as u32).ok();
-            }
-            if let Some(s) = &hc.strips[i] {
-                let (x, y) = (if i % 2 == 0 { 0 } else { sw - 3 }, if i < 2 { 0 } else { sh - 3 });
+            for monitor in &monitors {
+                let (x, y) = (
+                    if i % 2 == 0 {
+                        monitor.rect.left
+                    } else {
+                        monitor.rect.right - 3
+                    },
+                    if i < 2 {
+                        monitor.rect.top
+                    } else {
+                        monitor.rect.bottom - 3
+                    },
+                );
+                if let Ok(s) = Strip::new(
+                    hc.hwnd,
+                    ENTER_BASE + 2 * i as u32,
+                    LEAVE_BASE + 2 * i as u32,
+                ) {
                 s.place(x, y, 3, 3);
                 s.set_visible(true);
+                    hc.strips[i].push(s);
+                }
             }
         }
     });
@@ -94,7 +132,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TIMER if (T_DWELL..T_DWELL + 4).contains(&wp.0) => {
             let i = wp.0 - T_DWELL;
             let _ = KillTimer(Some(hwnd), wp.0);
-            let down = GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0 || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0;
+            let down = GetAsyncKeyState(VK_LBUTTON.0 as i32) < 0
+                || GetAsyncKeyState(VK_RBUTTON.0 as i32) < 0;
             if !down {
                 run(prefs::get().hot[i]);
             }

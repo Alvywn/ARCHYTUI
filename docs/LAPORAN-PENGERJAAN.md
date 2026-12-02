@@ -91,27 +91,44 @@ Dokumentasi diperbarui di README, `docs/PANDUAN.md`, dan inventaris monitor.
 
 **Belum diuji manual:** cabut/pasang monitor, dua monitor dengan DPI berbeda, sleep/resume, serta pemulihan posisi jendela pada perangkat Windows nyata. Jendela yang tidak lagi cukup terlihat diarahkan ke monitor utama; pemilihan monitor per fitur belum tersedia.
 
-## Langkah 4c-4f - Implementasi aman yang sudah dilakukan
+## Langkah 4c - Rail dan Visor
 
-**Status keseluruhan: Sebagian.** Commit Scene: `0fb614a fix(stage): disable scene on multi-monitor setups`.
+**Status: Sebagian.** Pilihan monitor utama (bawaan) dan monitor terpilih kini disimpan di `settings.cfg`. Pemilih menampilkan nama perangkat yang tersambung; bila monitor terpilih hilang, Rail dan Visor fallback ke monitor utama. Geometri Rail, Visor, appbar, dan deteksi overlap memakai koordinat monitor, termasuk koordinat negatif.
 
-- 4c belum diimplementasikan. Rail memakai satu `Bar` thread-local dan Visor satu window/state global; pilihan "semua monitor" membutuhkan pemisahan state dan callback per HWND. Menampilkan pilihan yang belum diterapkan akan membuat konfigurasi seolah berfungsi.
-- 4d: jalur `nacre-platform::shell::taskbar` yang sudah ada mengambil posisi taskbar utama dan sekunder, menyembunyikan semuanya, lalu meminta guard memulihkan semuanya saat proses berhenti/crash. Ini diverifikasi dari implementasi, bukan uji crash manual. Deck masih dibuat pada layar utama; pilihan monitor atau mengikuti kursor belum dibuat.
-- 4e belum diimplementasikan. Widgets memakai satu `widgets.txt` dengan koordinat tanpa identitas monitor; Screen Corners, HUD, dan Quick Search belum memilih monitor berdasarkan kursor/jendela aktif. Migrasi format widget harus mempertahankan file lama.
-- 4f: saat lebih dari satu monitor tersambung, sinkronisasi Scene menolak aktivasi. Jika konfigurasi monitor berubah ketika Scene aktif, sinkronisasi mematikannya dan jalur deaktivasi mengembalikan jendela yang dikelola. Overview menyaring jendela berdasarkan titik tengah ke monitor utama dan ditutup ketika konfigurasi monitor berubah.
+Rail tetap satu window. Pilihan 'Semua monitor' belum disediakan karena Rail memakai satu state `Bar` global/thread-local dan callback yang diasumsikan satu HWND. Implementasi yang benar memerlukan pemisahan state dan routing event per monitor; pilihan UI tidak dibuat untuk menghindari konfigurasi semu.
 
-File 4f: `crates/app/src/stage.rs`, `crates/app/src/mission.rs`, `crates/app/src/mainwin.rs`, `README.md`, dan `docs/PANDUAN.md`. Tidak ada konfigurasi baru sehingga `settings.cfg` lama tetap kompatibel.
+File: `crates/core/src/settings.rs`, `crates/core/src/i18n.rs`, `crates/platform/src/monitor.rs`, `crates/platform/src/shell/appbar.rs`, `crates/platform/src/wins/overlap.rs`, `crates/app/src/settings_win.rs`, `crates/app/src/menubar.rs`, `crates/app/src/notch/mod.rs`, `README.md`, `docs/PANDUAN.md`.
 
-**Verifikasi otomatis:** `cargo check --workspace`, `cargo test --workspace` (core 205 lulus, 1 diabaikan; platform 18 lulus, 1 diabaikan), `cargo build --release`, dan `git diff --check` lulus. Build mengeluarkan warning lama pada workspace/core/app; tidak ada warning baru pada perubahan 4f.
+## Langkah 4d - Deck
 
-**Belum diuji manual:** Scene saat monitor dicabut/dipasang, Overview pada monitor kedua, guard saat crash, dua layar beda DPI, dan sleep/resume. Perlu uji pada Windows dengan monitor kedua.
+**Status: Implementasi tersedia; perlu uji manual.** Settings menyediakan monitor utama (bawaan), monitor terpilih, dan ikuti kursor untuk mode Smart/Overlay. Deck menghitung ukuran dan posisi dari work area monitor, memindahkan window ketika target monitor berubah, dan meresinkronkan appbar pada monitor tersebut. Jalur taskbar dan guard yang memulihkan seluruh taskbar utama/sekunder tetap memakai implementasi 4b.
 
-## Pekerjaan yang masih tertunda
+Risiko: koordinat work area dan perilaku mengikuti kursor perlu diverifikasi pada Windows nyata, terutama saat perpindahan kursor antar layar beda DPI. Timer pengikut kursor memeriksa monitor setiap 120 ms ketika Deck tidak Fixed.
 
-- Langkah 4c: pilihan primary/terpilih/semua untuk Rail dan Visor dengan UI yang benar-benar diterapkan.
-- Langkah 4d: menempatkan Deck pada monitor terpilih atau mengikuti kursor untuk Smart/Overlay; jalur pemulihan semua taskbar sudah ada tetapi perlu uji crash nyata.
-- Langkah 4e: routing berdasarkan kursor/jendela aktif untuk Widgets, Screen Corners, HUD, dan Quick Search; simpan posisi widget per device name dan fallback ke primary.
-- Checklist uji manual akhir: pemulihan jendela terparkir, Safe Mode, kontrol sistem yang tetap membuka Settings, hot-plug, skala 100%/150%, dan sleep/resume.
-- Pemeriksaan skrip `installer\build-installer.ps1`, termasuk pemeriksaan tidak ada path lokal dalam binary, belum dijalankan.
+File utama: `crates/app/src/dock/mod.rs`, serta pengaturan dan terjemahan yang disebut di 4c.
 
-Tidak ada klaim bahwa perilaku Windows nyata telah diuji. Versi tetap 0.4.x.
+## Langkah 4e - Widgets, Screen Corners, HUD, Quick Search
+
+**Status: Sebagian besar implementasi selesai; perlu uji manual.** Quick Search dibuka pada monitor kursor. HUD volume/kecerahan ditampilkan di pojok kanan atas work area monitor kursor. Screen Corners dibuat di setiap monitor tersambung dan dibangun ulang setelah perubahan konfigurasi monitor. Posisi widget disimpan bersama nama perangkat monitor dalam `widgets.txt`; format lama tiga kolom tetap dapat dibaca dan dianggap berada di monitor utama. Ketika monitor yang menyimpan widget hilang, pemulihan posisi memindahkan widget ke monitor utama dan menyimpan nama perangkat aktual.
+
+Risiko: widget manager masih menggunakan satu skala DPI bersama. Ukuran widget pada monitor dengan DPI berbeda belum dipastikan. Pemilihan monitor untuk widget memakai monitor di bawah kursor saat penambahan dan tujuan tempat widget dijatuhkan.
+
+File: `crates/core/src/widgets.rs`, `crates/app/src/widgets.rs`, `crates/app/src/hotcorners.rs`, `crates/app/src/hud.rs`, `crates/app/src/spotlight.rs`, `crates/app/src/mainwin.rs`, `README.md`, `docs/PANDUAN.md`.
+
+## Langkah 4f - Scene dan Overview
+
+**Status: Selesai dengan pembatasan konservatif.** Commit: `0fb614a fix(stage): disable scene on multi-monitor setups`. Scene dinonaktifkan saat konfigurasi multi-monitor agar jendela monitor lain tidak diparkir. Overview hanya menampilkan jendela pada monitor utama dan ditutup saat konfigurasi monitor berubah.
+
+## Verifikasi 4c-4e
+
+**Otomatis:** `cargo check --workspace` lulus; `cargo test --workspace` lulus (app 10, core 206, platform 18; core 1 dan platform 1 diabaikan); `cargo build --release` lulus; `git diff --check` lulus. Build menampilkan warning workspace/core/app yang sudah ada, termasuk import/field mati di app. Skrip `installer/build-installer.ps1` lulus, termasuk pemeriksaan bahwa binary tidak memuat path lokal atau nama pengguna; Inno Setup menghasilkan installer dan ZIP versi 0.4.1.
+
+**Perlu uji manual:** satu monitor dan dua monitor beda DPI; pilih monitor kedua lalu cabut; pindahkan kursor lintas layar dalam mode Smart/Overlay; widget fallback setelah monitor dicabut; Screen Corners di tiap sudut; HUD dan Quick Search pada monitor kedua; sleep/resume; pemulihan taskbar ketika guard menangani proses yang berhenti. Perilaku Windows nyata belum diuji.
+
+## Pekerjaan tersisa
+
+- 4c mode Rail di semua monitor membutuhkan refaktor multi-window/state; pilihan belum ditambahkan.
+- DPI widget per-monitor masih perlu desain dan validasi.
+- Checklist umum langkah sebelumnya: pemulihan jendela terparkir, Safe Mode, dan kontrol sistem yang membuka Settings.
+
+Versi aplikasi tetap 0.4.x.
