@@ -1,0 +1,14 @@
+# Panduan rilis ARCHYT
+
+## Membuat kunci penandatangan
+
+1. Jalankan `powershell -NoProfile -File installer\new-release-key.ps1` satu kali pada akun rilis. Skrip membuat kunci P-256 di `%LOCALAPPDATA%\ARCHYT\release-signing\private-key.xml`, menolak menimpa berkas yang ada, dan hanya mencetak koordinat publik. Untuk rotasi, pilih nama file baru di direktori yang sama.
+2. Simpan cadangan kunci privat pada penyimpanan rahasia terenkripsi yang aksesnya dibatasi. Jangan menyalinnya ke repo, artefak build, log CI, atau output percakapan. Pola `*private-key.xml` dan ekstensi kunci umum diabaikan Git.
+3. Untuk penandatanganan, set variabel `ARCHYT_UPDATE_SIGNING_KEY` ke path privat lalu jalankan `installer\build-installer.ps1 -Version <versi>`. Skrip membuat `dist\SHA256SUMS.txt` dan `dist\SHA256SUMS.txt.sig` dalam format ECDSA P-256/SHA-256 (signature IEEE P1363).
+4. Unggah setup, ZIP portable, `SHA256SUMS.txt`, dan `SHA256SUMS.txt.sig` ke aset rilis dengan tag stabil yang sama. Nama setup harus persis `ARCHYT-Setup-<versi>.exe`.
+
+Jika variabel kunci tidak tersedia, setup dan ZIP tetap dibuat, tetapi skrip menghapus signature lama dan memberi peringatan. Aplikasi menolak instalasi otomatis untuk rilis tersebut dan tetap menyediakan halaman rilis.
+
+## Rotasi kunci
+
+Kunci publik rilis ditanam pada `crates/platform/src/update.rs`. Untuk rotasi, buat kunci baru dengan path baru, tinjau dan commit koordinat publik dari output generator, build dan uji aplikasi yang memakai kunci baru, lalu gunakan pasangan privat baru untuk semua rilis berikutnya. Aplikasi lama tidak menerima signature kunci baru; rilis pertama setelah rotasi perlu diumumkan melalui halaman rilis dan pengguna memperbarui secara manual sebelum unduhan otomatis berikutnya. Jangan menghapus cadangan privat lama sampai semua pengguna yang masih didukung sudah pindah.

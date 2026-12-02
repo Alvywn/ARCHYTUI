@@ -345,7 +345,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
   [LRCLIB](https://lrclib.net) dengan judul, artis, album, dan durasi lagu saja, lalu menyimpan jawabannya di
   `%APPDATA%\ARCHYT\lyrics\cache`. Aktif bawaan; matikan di Pengaturan → Visor → Lirik → "Cari lirik online (LRCLIB)".
   Baris "Cari di web" di Quick Search hanya membuka browser Anda bila Anda memilihnya.
-- **Pembaruan GitHub (opt-in).** Default mati. Setelah memilih Ya, ARCHYT meminta endpoint HTTPS `api.github.com` saat startup paling sering sekali per 24 jam. User-Agent dan permintaan hanya memuat versi ARCHYT; catatan rilis ditampilkan sebagai teks polos. Periksa sekarang adalah tindakan manual. Safe mode tidak menjalankan pemeriksaan.
+- **Pembaruan GitHub (opt-in).** Default mati. Setelah memilih Ya, ARCHYT meminta endpoint HTTPS `api.github.com` saat startup paling sering sekali per 24 jam. User-Agent dan permintaan hanya memuat versi ARCHYT; catatan rilis ditampilkan sebagai teks polos. Tombol **Perbarui sekarang** mengunduh setup dan manifest dari `github.com` serta host aset GitHub `release-assets.githubusercontent.com`/`objects.githubusercontent.com`. Setup dijalankan hanya setelah signature manifest dan SHA-256 setup tervalidasi dan Anda mengonfirmasi pemasangan. Pengguna ZIP portable hanya membuka halaman rilis. Safe mode tidak menjalankan pemeriksaan.
 - **Data lokal.** Pengaturan, sematan, dan log disimpan di `%APPDATA%\ARCHYT`. Tidak ada data yang dikumpulkan.
 - **Unduhan di Visor.** ARCHYT hanya membaca nama dan ukuran berkas sementara di folder Unduhan, antrean pemasangan Microsoft
   Store milik Windows, dan berkas status Steam (`appmanifest_*.acf`); isi berkas tidak dibuka dan tidak ada yang dikirim.

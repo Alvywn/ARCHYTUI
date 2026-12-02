@@ -352,7 +352,7 @@ Everything ARCHYT knows stays on your PC, in `%APPDATA%\ARCHYT`.
 
 - **Lyrics** are the only internet request made without the separate update opt-in: if a song has no local `.lrc` file, ARCHYT asks
   [LRCLIB](https://lrclib.net) using only the title, artist, album and length. You can turn it off (*Settings → Visor*).
-- **Update checks** are opt-in (off by default). After consent, ARCHYT makes one HTTPS GET to `api.github.com` at startup, at most once per 24 hours. The request and User-Agent contain only the ARCHYT version; no account or device identifier is sent. Check now is a manual request.
+- **Update checks and downloads** are opt-in (off by default). After consent, ARCHYT makes one HTTPS GET to `api.github.com` at startup, at most once per 24 hours. The request and User-Agent contain only the ARCHYT version; no account or device identifier is sent. Selecting Update now downloads the installer, SHA-256 manifest, and signature from `github.com` and GitHub's release asset hosts `release-assets.githubusercontent.com` or `objects.githubusercontent.com`. The installer is launched only after the manifest signature and installer hash pass verification and the user confirms. Portable ZIP users are sent to the release page.
 - **Send to phone** runs a tiny temporary web server on your **local network only**, under a random link, serving only the files
   you dropped. It stops when you click Done, after 15 idle minutes, or when ARCHYT quits.
 - **Read‑only, on demand**: saved Wi‑Fi network names and signal strength, Bluetooth devices, calendar events, download
@@ -464,7 +464,7 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 - **Wi‑Fi menu shows only saved networks** — Windows needs *Location* allowed before apps can see nearby networks.
 - **A hotkey does nothing** — another program owns the shortcut (see `archyt.log`).
 
-**Known limitations**: saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Update checks only notify and open the GitHub release page; download verification and installation are not implemented yet. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
+**Known limitations**: saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Automatic update installation requires a signed `SHA256SUMS.txt` release manifest; releases built without `ARCHYT_UPDATE_SIGNING_KEY` only notify and link to the release page. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
 action); only Bluetooth audio devices connect from the menu;
 *Send to phone* sends folders as stored (uncompressed) ZIP archives, limited to 5,000 files, 4 GB, and 64 levels; changed or missing files are omitted, with up to 200 names in `ARCHYT-INCOMPLETE.txt` and details in `archyt.log`. Empty subfolders are not represented and ZIP64 is not supported. World Clock rules come from the Windows timezone database; tested on Windows 11
