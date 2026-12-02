@@ -91,13 +91,27 @@ Dokumentasi diperbarui di README, `docs/PANDUAN.md`, dan inventaris monitor.
 
 **Belum diuji manual:** cabut/pasang monitor, dua monitor dengan DPI berbeda, sleep/resume, serta pemulihan posisi jendela pada perangkat Windows nyata. Jendela yang tidak lagi cukup terlihat diarahkan ke monitor utama; pemilihan monitor per fitur belum tersedia.
 
+## Langkah 4c-4f - Implementasi aman yang sudah dilakukan
+
+**Status keseluruhan: Sebagian.** Commit Scene: `0fb614a fix(stage): disable scene on multi-monitor setups`.
+
+- 4c belum diimplementasikan. Rail memakai satu `Bar` thread-local dan Visor satu window/state global; pilihan "semua monitor" membutuhkan pemisahan state dan callback per HWND. Menampilkan pilihan yang belum diterapkan akan membuat konfigurasi seolah berfungsi.
+- 4d: jalur `nacre-platform::shell::taskbar` yang sudah ada mengambil posisi taskbar utama dan sekunder, menyembunyikan semuanya, lalu meminta guard memulihkan semuanya saat proses berhenti/crash. Ini diverifikasi dari implementasi, bukan uji crash manual. Deck masih dibuat pada layar utama; pilihan monitor atau mengikuti kursor belum dibuat.
+- 4e belum diimplementasikan. Widgets memakai satu `widgets.txt` dengan koordinat tanpa identitas monitor; Screen Corners, HUD, dan Quick Search belum memilih monitor berdasarkan kursor/jendela aktif. Migrasi format widget harus mempertahankan file lama.
+- 4f: saat lebih dari satu monitor tersambung, sinkronisasi Scene menolak aktivasi. Jika konfigurasi monitor berubah ketika Scene aktif, sinkronisasi mematikannya dan jalur deaktivasi mengembalikan jendela yang dikelola. Overview menyaring jendela berdasarkan titik tengah ke monitor utama dan ditutup ketika konfigurasi monitor berubah.
+
+File 4f: `crates/app/src/stage.rs`, `crates/app/src/mission.rs`, `crates/app/src/mainwin.rs`, `README.md`, dan `docs/PANDUAN.md`. Tidak ada konfigurasi baru sehingga `settings.cfg` lama tetap kompatibel.
+
+**Verifikasi otomatis:** `cargo check --workspace`, `cargo test --workspace` (core 205 lulus, 1 diabaikan; platform 18 lulus, 1 diabaikan), `cargo build --release`, dan `git diff --check` lulus. Build mengeluarkan warning lama pada workspace/core/app; tidak ada warning baru pada perubahan 4f.
+
+**Belum diuji manual:** Scene saat monitor dicabut/dipasang, Overview pada monitor kedua, guard saat crash, dua layar beda DPI, dan sleep/resume. Perlu uji pada Windows dengan monitor kedua.
+
 ## Pekerjaan yang masih tertunda
 
-- Langkah 4c: pilihan monitor untuk Rail dan Visor.
-- Langkah 4d: penempatan Deck dan pemulihan taskbar semua monitor oleh guard.
-- Langkah 4e: penempatan widgets, Screen Corners, HUD, dan Quick Search serta penyimpanan posisi widget per nama perangkat monitor.
-- Langkah 4f: membatasi Scene/Overview ke monitor terpilih atau menonaktifkannya pada konfigurasi multi-monitor jika terlalu berisiko.
-- Checklist uji manual akhir: pemulihan jendela terparkir, Safe Mode, kontrol sistem yang tetap membuka Settings, izin notifikasi (fitur dilewati), hot-plug, skala 100%/150%, dan sleep/resume.
+- Langkah 4c: pilihan primary/terpilih/semua untuk Rail dan Visor dengan UI yang benar-benar diterapkan.
+- Langkah 4d: menempatkan Deck pada monitor terpilih atau mengikuti kursor untuk Smart/Overlay; jalur pemulihan semua taskbar sudah ada tetapi perlu uji crash nyata.
+- Langkah 4e: routing berdasarkan kursor/jendela aktif untuk Widgets, Screen Corners, HUD, dan Quick Search; simpan posisi widget per device name dan fallback ke primary.
+- Checklist uji manual akhir: pemulihan jendela terparkir, Safe Mode, kontrol sistem yang tetap membuka Settings, hot-plug, skala 100%/150%, dan sleep/resume.
 - Pemeriksaan skrip `installer\build-installer.ps1`, termasuk pemeriksaan tidak ada path lokal dalam binary, belum dijalankan.
 
 Tidak ada klaim bahwa perilaku Windows nyata telah diuji. Versi tetap 0.4.x.

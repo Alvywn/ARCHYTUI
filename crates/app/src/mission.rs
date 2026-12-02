@@ -148,7 +148,18 @@ fn create(comp: &Compositor) -> windows_core::Result<Option<Box<Mc>>> {
     popup.panel.set_radius(0.0)?;
     let dst = popup.hwnd.0 as isize;
 
-    let wins: Vec<_> = enumerate::list(std::process::id()).into_iter().filter(|w| !focus::is_minimized(w.hwnd)).collect();
+    let primary = nacre_platform::monitor::primary().map(|m| m.rect);
+    let wins: Vec<_> = enumerate::list(std::process::id())
+        .into_iter()
+        .filter(|w| {
+            if focus::is_minimized(w.hwnd) {
+                return false;
+            }
+            let Some(area) = primary else { return true };
+            let Some((x, y, width, height)) = snapshot::frame_rect(w.hwnd) else { return false };
+            area.contains((x.saturating_add(width / 2), y.saturating_add(height / 2)))
+        })
+        .collect();
     let mut tiles = Vec::new();
     let mut sizes = Vec::new();
     for w in &wins {
