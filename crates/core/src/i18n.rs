@@ -478,7 +478,6 @@ const EN: &[(&str, &str)] = &[
     ("Kebulatan sudut", "Corner roundness"),
     ("Jalankan saat login Windows", "Launch at Windows login"),
     ("Buka", "Open"),
-    ("Tutup", "Close"),
     ("Simpan di Deck", "Keep in Deck"),
     ("Hapus dari Deck", "Remove from Deck"),
     ("Ubah ikon…", "Change icon…"),
@@ -616,6 +615,20 @@ const EN: &[(&str, &str)] = &[
     ("Perbarui sekarang", "Update now"),
     ("Nanti", "Later"),
     ("Lewati versi ini", "Skip this version"),
+    ("Buka halaman rilis", "Open release page"),
+    ("Mengunduh dan memverifikasi setup. Instalasi tidak akan dimulai sebelum pemeriksaan berhasil dan Anda mengonfirmasi.", "Downloading and verifying the setup. Installation will not start until verification succeeds and you confirm."),
+    ("Paket pembaruan telah diverifikasi. ARCHYT akan ditutup dan installer dibuka setelah Anda memilih Pasang.", "The update package is verified. ARCHYT will close and open the installer after you choose Install."),
+    ("Pembaruan gagal diverifikasi.", "The update could not be verified."),
+    ("Mengunduh", "Downloading"),
+    ("Diunduh", "Downloaded"),
+    ("Batal", "Cancel"),
+    ("Tutup", "Close"),
+    ("Pasang", "Install"),
+    ("Mengunduh pembaruan…", "Downloading update…"),
+    ("Installer terverifikasi; menunggu konfirmasi", "Installer verified; waiting for confirmation"),
+    ("Unduhan dibatalkan", "Download cancelled"),
+    ("Pembaruan gagal diverifikasi", "Update verification failed"),
+    ("Pembaruan gagal diverifikasi; installer diblokir. Buka halaman rilis untuk memperbarui secara manual.", "Update verification failed; the installer was blocked. Open the release page to update manually."),
 ];
 
 pub fn is_known(src: &str) -> bool {

@@ -276,6 +276,7 @@ fn main() {
             DispatchMessageW(&msg);
         }
     }
+    updates::shutdown();
     startmenu::shutdown();
     menubar::shutdown();
     nacre_platform::osd::stop_wmi();
@@ -287,6 +288,7 @@ fn main() {
     spotlight::shutdown();
     mission::shutdown();
     release_all("exit");
+    updates::launch_pending_installer();
     unsafe {
         let _ = windows::Win32::System::Threading::TerminateProcess(windows::Win32::System::Threading::GetCurrentProcess(), 0);
     }

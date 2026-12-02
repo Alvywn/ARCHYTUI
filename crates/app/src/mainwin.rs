@@ -241,6 +241,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         crate::updates::WM_CHECK_NOW => { crate::updates::start_check(true); LRESULT(0) }
         crate::updates::WM_RESULT => { crate::updates::on_result(); LRESULT(0) }
         crate::updates::WM_DISMISS => { crate::updates::dismiss(); LRESULT(0) }
+        crate::updates::WM_PROGRESS => { crate::updates::on_progress(wp.0, lp.0.max(0) as usize); LRESULT(0) }
         crate::prefs::WM_PREFS => {
             apply_autostart();
             if TAKEOVER_ALLOWED.load(Ordering::Relaxed) {
