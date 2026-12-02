@@ -156,10 +156,12 @@ antara sampul (kiri) dan visualizer (kanan); barisnya berganti mengikuti posisi 
 menampilkan lirik besar seperti di atas.
 
 Sumber lirik, berurutan:
-1. **Berkas `.lrc` Anda sendiri** di `%APPDATA%\ARCHYT\lyrics`, bernama `Artis - Judul.lrc` atau `Judul.lrc` (huruf besar/kecil
-   tidak berpengaruh). Buka foldernya lewat Pengaturan → Visor → Lirik → "Folder lirik (.lrc)".
-2. **Cache** hasil pencarian sebelumnya.
-3. **LRCLIB online** (bila diizinkan, aktif bawaan). Lagu yang tidak ditemukan dicoba lagi setelah 3 hari.
+1. **Berkas `.lrc` bawaan lokal** di `%APPDATA%\ARCHYT\lyrics`, bernama `Artis - Judul.lrc` atau `Judul.lrc`.
+2. **Folder lokal pilihan**, bila diaktifkan pada Pengaturan → Visor → Lirik. Pilih folder lewat tombol **Folder lirik (.lrc)**; ARCHYT hanya membaca berkas langsung di folder tersebut dengan nama yang cocok terhadap metadata trek. Tidak ada input path bebas. Berkas lebih dari 1 MiB, rusak sebagai UTF-8, atau bukan berkas biasa dilewati. Pilihan folder disimpan di `%APPDATA%\ARCHYT\lyrics_folder.txt` dan tidak ikut bundle setelan.
+3. **Cache** hasil pencarian sebelumnya.
+4. **LRCLIB online** (bila diizinkan, aktif bawaan). Lagu yang tidak ditemukan dicoba lagi setelah 3 hari.
+
+Pengaturan **Mode sorotan lirik** menyediakan **Per baris** (default dan tampilan lama), **Per kata** (hanya bila LRC memiliki timestamp kata valid), dan **Perkiraan**. Perkiraan membagi durasi tiap baris ke kata menurut jumlah karakter; hasilnya heuristik, bukan sinkronisasi asli. Enhanced LRC yang timestamp-nya rusak atau mundur ditolak pada dua mode sorotan kata. Baris kosong diabaikan.
 
 Lirik tanpa cap waktu hanya tampil di kartu Lirik. Baris lirik di Visor tertutup bisa dimatikan lewat "Tampilkan lirik di Visor".
 
@@ -296,7 +298,7 @@ Jendela Pengaturan ARCHYT bergaya panel pengaturan modern: sidebar berikon warna
 |---|---|
 | **Umum** | Bahasa (Indonesia/English), jalankan saat login, sembunyikan taskbar Windows, sembunyikan ikon desktop, selalu di atas jendela layar penuh, animasi jendela, bayangan jendela aktif; Tentang menyediakan pemeriksaan pembaruan GitHub (mati sampai disetujui) |
 | **Deck** | Aktifkan Deck, perilaku, penempatan monitor, ikon seragam, ukuran ikon, jarak, zoom, jarak dari tepi, kebulatan sudut |
-| **Visor** | Aktifkan Visor, perilaku, kebulatan sudut, buka otomatis saat kursor di Visor |
+| **Visor** | Aktifkan Visor, perilaku, kebulatan sudut, buka otomatis saat kursor di Visor; pengaturan lirik mencakup sumber LRCLIB, folder `.lrc` lokal terpilih, dan sorotan per baris/per kata/perkiraan |
 | **Rail** | Aktifkan Rail, monitor utama/terpilih, pemilih perangkat layar, latar (Transparan, Terang, Gelap, Material), jam 24 jam |
 | **Tampilan** | Kartu pratinjau **Otomatis · Terang · Gelap**; **Tema**: warna aksen (Multiwarna = ikut warna aksen Windows, lalu 8 warna), kartu **gaya ikon & widget** Bawaan · Gelap · Bening · Berwarna dengan pilihan Terang · Gelap · Otomatis, warna tint, paket ikon; **Kaca**: material global (Blur, Crystal, Hitam buram), material Visor, tingkat blur, transparansi, refraksi tepi kaca; ekspor/impor tema dan paket ikon serta reset tampilan |
 | **Scene** | Semua pengaturan Scene |
@@ -326,6 +328,7 @@ Berkas konfigurasi ada di folder `%APPDATA%\ARCHYT`:
 | `icons.txt` dan folder `icons\` | Ikon kustom |
 | `cc_layout.txt` | Susunan modul Quick Panel |
 | `stage_exclude.txt` | Program yang dikecualikan dari Scene |
+| `lyrics_folder.txt` | Path folder `.lrc` lokal pilihan; ditulis hanya lewat pemilih folder Windows dan tidak masuk bundle |
 | `archyt.log` | Log (berguna untuk laporan bug) |
 
 **Opsi baris perintah** yang berguna untuk pengguna: `--keep-taskbar` (jangan sembunyikan taskbar Windows), `--open-settings`,
@@ -356,6 +359,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - **Tanpa telemetri.** ARCHYT tidak mengumpulkan atau mengirim data pemakaian. Permintaan jaringan tanpa tindakan pengguna adalah **pencarian lirik** untuk Visor: bila lagu tidak punya berkas `.lrc` lokal, ARCHYT bertanya ke
   [LRCLIB](https://lrclib.net) dengan judul, artis, album, dan durasi lagu saja, lalu menyimpan jawabannya di
   `%APPDATA%\ARCHYT\lyrics\cache`. Aktif bawaan; matikan di Pengaturan → Visor → Lirik → "Cari lirik online (LRCLIB)".
+  Folder `.lrc` pilihan adalah sumber baca lokal yang terpisah; path-nya disimpan lokal, tidak ikut ekspor/impor, dan tidak dikirim ke LRCLIB atau layanan lain. Berkas dibatasi 1 MiB.
   Baris "Cari di web" di Quick Search hanya membuka browser Anda bila Anda memilihnya.
 - **Pembaruan GitHub (opt-in).** Default mati. Setelah memilih Ya, ARCHYT meminta endpoint HTTPS `api.github.com` saat startup paling sering sekali per 24 jam. User-Agent dan permintaan hanya memuat versi ARCHYT; catatan rilis ditampilkan sebagai teks polos. Tombol **Perbarui sekarang** mengunduh setup dan manifest dari `github.com` serta host aset GitHub `release-assets.githubusercontent.com`/`objects.githubusercontent.com`. Setup dijalankan hanya setelah signature manifest dan SHA-256 setup tervalidasi dan Anda mengonfirmasi pemasangan. Pengguna ZIP portable hanya membuka halaman rilis. Safe mode tidak menjalankan pemeriksaan.
 - **Widget cuaca (opt-in terpisah).** Default mati dan request hanya berjalan saat widget terlihat. ARCHYT mengirim latitude/longitude yang Anda ketik dan satuan suhu melalui HTTPS ke `api.open-meteo.com`; penyedia menerima alamat IP normal dari koneksi internet. Tidak ada GPS, nama kota, akun, atau identifier perangkat. Cache berada di memori sekitar 30 menit. Layanan gratis dibatasi penggunaan nonkomersial dan atribusi CC BY 4.0; baca [syarat Open-Meteo](https://open-meteo.com/en/terms).

@@ -13,6 +13,10 @@ Jika variabel kunci tidak tersedia, setup dan ZIP tetap dibuat, tetapi skrip men
 
 Widget cuaca ARCHYT memakai Free API Open-Meteo tanpa API key, secara opt-in dan hanya ketika widget terlihat. API gratis tersebut dibatasi untuk penggunaan nonkomersial, serta data forecast memakai lisensi CC BY 4.0 dan memerlukan atribusi di aplikasi. Jangan mendistribusikan build beriklan atau komersial dengan Free API; tinjau [syarat Open-Meteo](https://open-meteo.com/en/terms) dan lisensi API berbayar sebelum mengubah model distribusi. Tidak ada secret cuaca yang perlu dimasukkan ke pipeline rilis.
 
+## Lirik: sumber dan sinkronisasi kata
+
+Bagian E menambahkan parsing enhanced LRC dan sorotan per kata/perkiraan tanpa menambahkan API atau host jaringan. Sumber lokal pilihan hanya membaca `.lrc` yang ukurannya paling banyak 1 MiB dan menyimpan path pilihannya di `%APPDATA%\ARCHYT\lyrics_folder.txt`; direktori dipilih dengan dialog folder Windows. Folder dan toggle sumber lokal tidak dibagikan dalam bundle setelan. Penyedia lirik online kedua tidak ditambahkan karena syarat lisensi tampilan yang dapat diverifikasi belum jelas. Jika integrasi online baru dipertimbangkan, lakukan tinjauan API, terms, privasi, dan kewajiban atribusi terlebih dahulu, lalu dokumentasikan host/data baru pada README Privacy.
+
 ## Rotasi kunci
 
 Kunci publik rilis ditanam pada `crates/platform/src/update.rs`. Untuk rotasi, buat kunci baru dengan path baru, tinjau dan commit koordinat publik dari output generator, build dan uji aplikasi yang memakai kunci baru, lalu gunakan pasangan privat baru untuk semua rilis berikutnya. Aplikasi lama tidak menerima signature kunci baru; rilis pertama setelah rotasi perlu diumumkan melalui halaman rilis dan pengguna memperbarui secara manual sebelum unduhan otomatis berikutnya. Jangan menghapus cadangan privat lama sampai semua pengguna yang masih didukung sudah pindah.

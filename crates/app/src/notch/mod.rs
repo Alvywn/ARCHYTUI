@@ -23,6 +23,7 @@ use nacre_ui::glass::Tier;
 use nacre_ui::host::{Host, Surface};
 use shadow::Shadow;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
+use std::path::PathBuf;
 use std::time::Instant;
 use views::{Action, Data, Frame, LyrState, LyricsView, MediaView, Region};
 use windows::core::w;
@@ -55,6 +56,21 @@ const WM_AFTERDROP: u32 = WM_APP + 20;
 const WM_DOWNLOAD: u32 = WM_APP + 21;
 const WM_AGENDA: u32 = WM_APP + 23;
 const WM_SEND: u32 = WM_APP + 24;
+
+fn parse_lyrics(text: &str, mode: u8) -> Option<nacre_core::notch::lyrics::Lyrics> {
+    let lyrics = if mode == 0 {
+        nacre_core::notch::lyrics::parse(text)
+    } else {
+        match nacre_core::notch::lyrics::parse_enhanced(text) {
+            Ok(lyrics) => lyrics,
+            Err(nacre_core::notch::lyrics::EnhancedError::MissingLineTimestamp) => {
+                nacre_core::notch::lyrics::parse(text)
+            }
+            Err(_) => return None,
+        }
+    };
+    (!lyrics.is_empty()).then_some(lyrics)
+}
 
 const T_DWELL: usize = 1;
 const T_LEAVE: usize = 2;
@@ -267,11 +283,13 @@ pub struct Notch {
     album: String,
     lyr_worker: nacre_platform::lyrics::Lyrics,
     lyr: Option<nacre_core::notch::lyrics::Lyrics>,
+    lyr_raw: Option<String>,
     lyr_state: LyrState,
     lyr_lrclib: bool,
     lyr_key: String,
     lyr_track: String,
-    lyr_idx: Option<usize>,
+    lyr_idx: Option<(usize, Option<usize>)>,
+    lyr_prefs: (bool, u8, Option<PathBuf>),
 
     shelf: nacre_core::notch::shelf::Shelf,
     shelf_icons: std::collections::HashMap<String, CompositionDrawingSurface>,
@@ -455,11 +473,19 @@ impl Notch {
                     )
                 },
                 lyr: None,
+                lyr_raw: None,
                 lyr_state: LyrState::Idle,
                 lyr_lrclib: false,
                 lyr_key: String::new(),
                 lyr_track: String::new(),
                 lyr_idx: None,
+                lyr_prefs: {
+                    let settings = crate::prefs::get();
+                    let folder = settings.lyrics_local.then(|| {
+                        nacre_platform::lyrics::selected_local_folder(&crate::paths::config_dir())
+                    }).flatten();
+                    (settings.lyrics_local, settings.lyrics_highlight, folder)
+                },
                 shelf: nacre_core::notch::shelf::Shelf::new(24),
                 shelf_icons: std::collections::HashMap::new(),
                 dnd: std::rc::Rc::new(std::cell::RefCell::new(Vec::new())),
@@ -1088,6 +1114,7 @@ impl Notch {
             state: self.lyr_state,
             pos_ms,
             lrclib: self.lyr_lrclib,
+            highlight_mode: crate::prefs::get().lyrics_highlight,
         };
         let shelf = self
             .shelf
@@ -1281,6 +1308,7 @@ impl Notch {
 
     fn request_lyrics(&mut self) {
         self.lyr = None;
+        self.lyr_raw = None;
         self.lyr_idx = None;
         self.lyr_lrclib = false;
         if !self.has_media {
@@ -1297,11 +1325,17 @@ impl Notch {
         };
         self.lyr_key = nacre_core::notch::lrclib::cache_key(&track);
         self.lyr_state = LyrState::Loading;
-        let online = crate::prefs::get().lyrics_online;
+        let settings = crate::prefs::get();
+        let config_dir = crate::paths::config_dir();
+        let local_dir = if settings.lyrics_local {
+            nacre_platform::lyrics::selected_local_folder(&config_dir)
+        } else {
+            None
+        };
         let _ = self
             .lyr_worker
             .requests
-            .send(nacre_platform::lyrics::Request { track, online });
+            .send(nacre_platform::lyrics::Request { track, online: settings.lyrics_online, local_dir });
     }
 
     fn on_lyrics(&mut self) {
@@ -1311,10 +1345,8 @@ impl Notch {
                 continue;
             }
             got = true;
-            let parsed = a
-                .text
-                .map(|t| nacre_core::notch::lyrics::parse(&t))
-                .filter(|l| !l.is_empty());
+            self.lyr_raw = a.text;
+            let parsed = self.lyr_raw.as_deref().and_then(|text| parse_lyrics(text, crate::prefs::get().lyrics_highlight));
             self.lyr_state = if parsed.is_some() {
                 LyrState::Ready
             } else {
@@ -1346,7 +1378,15 @@ impl Notch {
             return;
         }
         let pos = self.position_ms();
-        if let Some(next) = l.next_change_ms(pos) {
+        let mode = crate::prefs::get().lyrics_highlight;
+        let next = [
+            l.next_change_ms(pos),
+            (mode > 0).then(|| l.next_word_change_ms(pos, mode == 2)).flatten(),
+        ]
+        .into_iter()
+        .flatten()
+        .min();
+        if let Some(next) = next {
             timer(
                 self.hwnd,
                 T_LYRIC,
@@ -1357,10 +1397,16 @@ impl Notch {
 
     fn on_lyric_tick(&mut self) {
         let pos = self.position_ms();
-        let idx = self.lyr.as_ref().and_then(|l| l.index_at(pos));
+        let mode = crate::prefs::get().lyrics_highlight;
+        let idx = self.lyr.as_ref().and_then(|l| l.index_at(pos).map(|line| {
+            let word = if mode > 0 { l.word_index(line, pos, mode == 2) } else { None };
+            (line, word)
+        }));
         if idx != self.lyr_idx {
-            let forward = matches!((self.lyr_idx, idx), (Some(a), Some(b)) if b == a + 1)
-                || (self.lyr_idx.is_none() && idx == Some(0));
+            let previous_line = self.lyr_idx.map(|(line, _)| line);
+            let current_line = idx.map(|(line, _)| line);
+            let forward = matches!((previous_line, current_line), (Some(a), Some(b)) if b == a + 1)
+                || (previous_line.is_none() && current_line == Some(0));
             self.lyr_idx = idx;
             if self.look.view == View::Compact(state::Activity::Lyrics) {
                 self.swap_lyric();
@@ -1957,6 +2003,21 @@ impl Notch {
 
     fn apply_prefs(&mut self) {
         let s = crate::prefs::get();
+        let local_dir = s.lyrics_local.then(|| {
+            nacre_platform::lyrics::selected_local_folder(&crate::paths::config_dir())
+        }).flatten();
+        let next_lyr_prefs = (s.lyrics_local, s.lyrics_highlight, local_dir);
+        let source_changed = self.lyr_prefs.0 != next_lyr_prefs.0 || self.lyr_prefs.2 != next_lyr_prefs.2;
+        let highlight_changed = self.lyr_prefs.1 != next_lyr_prefs.1;
+        self.lyr_prefs = next_lyr_prefs;
+        if source_changed && self.has_media {
+            self.request_lyrics();
+        }
+        if highlight_changed {
+            self.lyr_idx = None;
+            self.lyr = self.lyr_raw.as_deref().and_then(|text| parse_lyrics(text, s.lyrics_highlight));
+            self.schedule_lyric();
+        }
         self.off = !s.notch_enabled;
         let (vis, reserve) = (
             s.notch.mode(),

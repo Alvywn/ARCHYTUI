@@ -110,6 +110,8 @@ enum Action {
     NotchDownloads,
     NotchSend,
     LyricsOnline,
+    LyricsLocal,
+    LyricsHighlight,
     LyricsDir,
     Donate,
     Close,
@@ -1567,9 +1569,19 @@ impl Win {
                             s.lyrics_online,
                             Action::LyricsOnline,
                         ),
+                        RowDef::Toggle(
+                            prefs::tr("Gunakan folder lirik pilihan"),
+                            s.lyrics_local,
+                            Action::LyricsLocal,
+                        ),
+                        RowDef::Pick(
+                            prefs::tr("Mode sorotan lirik"),
+                            prefs::tr(match s.lyrics_highlight { 1 => "Per kata", 2 => "Perkiraan", _ => "Per baris" }).to_string(),
+                            Action::LyricsHighlight,
+                        ),
                         RowDef::Pick(
                             prefs::tr("Folder lirik (.lrc)"),
-                            prefs::tr("Buka").to_string(),
+                            prefs::tr(if nacre_platform::lyrics::selected_local_folder(&crate::paths::config_dir()).is_some() { "Ganti folder" } else { "Pilih folder" }).to_string(),
                             Action::LyricsDir,
                         ),
                 ],
@@ -2820,6 +2832,19 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::UpdateCheck) => prefs::update(|s| s.update_check = !s.update_check),
                 Some(Action::UpdateNow) => crate::updates::manual_check(),
                 Some(Action::LyricsOnline) => prefs::update(|s| s.lyrics_online = !s.lyrics_online),
+                Some(Action::LyricsLocal) => {
+                    let settings = prefs::get();
+                    if settings.lyrics_local {
+                        prefs::update(|s| s.lyrics_local = false);
+                    } else if nacre_platform::lyrics::selected_local_folder(&crate::paths::config_dir()).is_some() {
+                        prefs::update(|s| s.lyrics_local = true);
+                    } else {
+                        let body = HSTRING::from(prefs::tr("Pilih folder lirik terlebih dahulu."));
+                        let title = HSTRING::from("ARCHYT");
+                        let _ = MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONINFORMATION);
+                    }
+                }
+                Some(Action::LyricsHighlight) => prefs::update(|s| s.lyrics_highlight = (s.lyrics_highlight + 1) % 3),
                 Some(Action::Donate) => nacre_platform::launch::open(DONATE_URL),
                 Some(Action::MenuLogoPick) => {
                     let _ = SetWindowPos(
@@ -2962,9 +2987,22 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     }
                 }
                 Some(Action::LyricsDir) => {
-                    let dir = crate::paths::config_dir().join("lyrics");
-                    let _ = std::fs::create_dir_all(&dir);
-                    nacre_platform::launch::open(&dir.to_string_lossy());
+                    let _ = SetWindowPos(hwnd, Some(HWND_NOTOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    let picked = nacre_platform::pick::folder(prefs::tr("Pilih folder lirik (.lrc)"));
+                    let _ = SetWindowPos(hwnd, Some(HWND_TOPMOST), 0, 0, 0, 0, SWP_NOMOVE | SWP_NOSIZE | SWP_NOACTIVATE);
+                    if let Some(folder) = picked {
+                        match nacre_platform::lyrics::save_local_folder(&crate::paths::config_dir(), std::path::Path::new(&folder)) {
+                            Ok(_) => prefs::broadcast(),
+                            Err(error) => {
+                                log::line("lirik", &format!("folder lokal ditolak: {error}"));
+                                let body = HSTRING::from(prefs::tr("Folder lirik harus berada di drive lokal."));
+                                let title = HSTRING::from("ARCHYT");
+                                let _ = MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), PCWSTR(title.as_ptr()), MB_OK | MB_ICONERROR);
+                            }
+                        }
+                    }
+                    let _ = SetForegroundWindow(hwnd);
+                    let _ = SetFocus(Some(hwnd));
                 }
                 Some(Action::Search) => {
                     with_win(|w| {

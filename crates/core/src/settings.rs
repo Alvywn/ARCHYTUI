@@ -400,6 +400,8 @@ pub struct Settings {
     pub greet_text: ShortText,
     pub lyrics_compact: bool,
     pub lyrics_online: bool,
+    pub lyrics_highlight: u8,
+    pub lyrics_local: bool,
     pub notch_downloads: bool,
     pub notch_send: bool,
     pub mac_shortcuts: bool,
@@ -485,6 +487,8 @@ impl Default for Settings {
             greet_text: ShortText::EMPTY,
             lyrics_compact: true,
             lyrics_online: true,
+            lyrics_highlight: 0,
+            lyrics_local: false,
             notch_downloads: true,
             notch_send: true,
             mac_shortcuts: true,
@@ -677,6 +681,14 @@ impl Settings {
                     if let Some(b) = parse_bool(v) {
                         s.lyrics_online = b;
                     }
+                }
+                "lyrics_highlight" => {
+                    if let Ok(n) = v.parse::<u8>() {
+                        if n <= 2 { s.lyrics_highlight = n; }
+                    }
+                }
+                "lyrics_local" => {
+                    if let Some(b) = parse_bool(v) { s.lyrics_local = b; }
                 }
                 "notch_downloads" => {
                     if let Some(b) = parse_bool(v) {
@@ -872,7 +884,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ARCHYT settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nmenubar_behavior={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nabove_fullscreen={}\nclipboard_history={}\nclipboard_save_pins={}\nclipboard_images={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nkey_osd={}\nmonitor_scope={}\nselected_monitor={}\ndock_monitor_mode={}\nupdate_check={}\nupdate_prompted={}\nupdate_last_check={}\nupdate_skip_version={}\nupdate_last_status={}\nweather_enabled={}\nweather_latitude={}\nweather_longitude={}\nweather_fahrenheit={}\n",
+            "# ARCHYT settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nmenubar_behavior={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nabove_fullscreen={}\nclipboard_history={}\nclipboard_save_pins={}\nclipboard_images={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nlyrics_highlight={}\nlyrics_local={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nkey_osd={}\nmonitor_scope={}\nselected_monitor={}\ndock_monitor_mode={}\nupdate_check={}\nupdate_prompted={}\nupdate_last_check={}\nupdate_skip_version={}\nupdate_last_status={}\nweather_enabled={}\nweather_latitude={}\nweather_longitude={}\nweather_fahrenheit={}\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -937,6 +949,8 @@ impl Settings {
             self.greet_text.as_str(),
             self.lyrics_compact,
             self.lyrics_online,
+            self.lyrics_highlight,
+            self.lyrics_local,
             self.notch_downloads,
             self.notch_send,
             self.ui_scale,
@@ -1388,6 +1402,16 @@ menubar_material=true
             ..default
         };
         assert_eq!(Settings::parse(&configured.serialize()), configured);
+    }
+
+    #[test]
+    fn lyric_highlight_defaults_to_lines_and_local_folder_is_opt_in() {
+        let defaults = Settings::default();
+        assert_eq!(defaults.lyrics_highlight, 0);
+        assert!(!defaults.lyrics_local);
+        let configured = Settings { lyrics_highlight: 2, lyrics_local: true, ..defaults };
+        assert_eq!(Settings::parse(&configured.serialize()), configured);
+        assert_eq!(Settings::parse("lyrics_highlight=9\n").lyrics_highlight, 0);
     }
 
     #[test]

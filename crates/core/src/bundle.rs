@@ -620,6 +620,8 @@ const SETTINGS_KEYS: &[&str] = &[
     "greet_text",
     "lyrics_compact",
     "lyrics_online",
+    "lyrics_highlight",
+    "lyrics_local",
     "notch_downloads",
     "notch_send",
     "mac_shortcuts",
@@ -651,6 +653,7 @@ fn protected_setting(key: &str) -> bool {
         || matches!(
             key,
             "lyrics_online"
+                | "lyrics_local"
                 | "clipboard_history"
                 | "clipboard_save_pins"
                 | "clipboard_images"
@@ -958,7 +961,7 @@ mod tests {
 
     #[test]
     fn bundle_round_trip_merges_settings_and_keeps_local_privacy_values() {
-        let mut source = Settings::parse("theme=dark\ndock_size=64\nupdate_check=true\nlyrics_online=false\nclipboard_history=false\nselected_monitor=DISPLAY#2\n");
+        let mut source = Settings::parse("theme=dark\ndock_size=64\nupdate_check=true\nlyrics_online=false\nlyrics_local=true\nclipboard_history=false\nselected_monitor=DISPLAY#2\n");
         source.update_check = true;
         source.weather_enabled = true;
         source.weather_latitude = crate::settings::ShortText::new("-6.2");
@@ -967,9 +970,11 @@ mod tests {
         let bytes = encode_settings_bundle(&source, files()).unwrap();
         let parsed = parse_bundle(&bytes).unwrap();
         assert!(!String::from_utf8_lossy(&bytes).contains("weather_"));
+        assert!(!String::from_utf8_lossy(&bytes).contains("lyrics_local"));
         let local = Settings {
             update_check: false,
             lyrics_online: true,
+            lyrics_local: false,
             clipboard_history: true,
             weather_enabled: true,
             weather_latitude: crate::settings::ShortText::new("-7.0"),
@@ -982,6 +987,7 @@ mod tests {
         assert_eq!(plan.settings.dock_size, source.dock_size);
         assert_eq!(plan.settings.update_check, local.update_check);
         assert_eq!(plan.settings.lyrics_online, local.lyrics_online);
+        assert_eq!(plan.settings.lyrics_local, local.lyrics_local);
         assert_eq!(plan.settings.clipboard_history, local.clipboard_history);
         assert_eq!(plan.settings.selected_monitor, local.selected_monitor);
         assert!(plan.settings.weather_enabled);

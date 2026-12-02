@@ -137,6 +137,7 @@ pub struct LyricsView<'a> {
     pub state: LyrState,
     pub pos_ms: i64,
     pub lrclib: bool,
+    pub highlight_mode: u8,
 }
 
 pub struct MediaView<'a> {
@@ -693,17 +694,40 @@ fn lyrics_flow(p: &mut Painter, c: &ContainerVisual, x: f32, y: f32, w: f32, h: 
             drawn.push((center - 1, ya - gap - hp, prev));
         }
         let mut yy = ya;
-        for i in center..l.lines.len() {
+        for (i, line) in l.lines.iter().enumerate().skip(center) {
             if yy > h {
                 break;
             }
-            let b = blocks(p, &l.lines[i].text);
+            let b = blocks(p, &line.text);
             let hb = b.len() as f32 * line_h;
             drawn.push((i, yy, b));
             yy += hb + gap;
         }
         for (i, top, lines) in drawn {
             let on = active == Some(i);
+            let words = if on && ly.highlight_mode > 0 {
+                l.words_for_line(i, ly.highlight_mode == 2)
+            } else {
+                Vec::new()
+            };
+            if !words.is_empty() {
+                let active_word = l.word_index(i, ly.pos_ms, ly.highlight_mode == 2);
+                let mut wx = pad;
+                let mut wy = top;
+                for (wi, word) in words.iter().enumerate() {
+                    let rendered = format!("{} ", word.text);
+                    let width = p.measure(&rendered, size, 700);
+                    if wx > pad && wx + width > pad + maxw {
+                        wx = pad;
+                        wy += line_h;
+                    }
+                    if wy >= top + 3.0 * line_h { break; }
+                    let opacity = if active_word == Some(wi) { 1.0 } else if word.at_ms <= ly.pos_ms { 0.62 } else { 0.38 };
+                    p.text(&sc, &word.text, wx, wy, size, 700, WHITE, opacity, Anchor::Left, maxw + p.px(4.0));
+                    wx += width;
+                }
+                continue;
+            }
             for (k, t) in lines.iter().enumerate() {
                 let ty = top + k as f32 * line_h;
                 if on {

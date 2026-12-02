@@ -1,5 +1,7 @@
 use nacre_core::notch::lrclib::{self, Track};
+use nacre_core::notch::lyrics;
 use std::path::{Path, PathBuf};
+use std::io::Read;
 use std::sync::mpsc::{channel, Receiver, Sender};
 use std::time::{Duration, Instant, SystemTime};
 use windows::Foundation::Uri;
@@ -14,6 +16,7 @@ const MAX_BODY_BYTES: u64 = 1024 * 1024;
 pub struct Request {
     pub track: Track,
     pub online: bool,
+    pub local_dir: Option<PathBuf>,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -44,15 +47,66 @@ fn local_file(dir: &Path, t: &Track) -> Option<String> {
         want.push(format!("{} - {}.lrc", file_safe(&t.artist), file_safe(&t.title)).to_lowercase());
     }
     want.push(format!("{}.lrc", file_safe(&t.title)).to_lowercase());
-    let names: Vec<PathBuf> = std::fs::read_dir(dir).ok()?.flatten().map(|e| e.path()).collect();
     for w in &want {
-        if let Some(p) = names.iter().find(|p| p.file_name().and_then(|n| n.to_str()).is_some_and(|n| n.to_lowercase() == *w)) {
-            if let Ok(s) = std::fs::read_to_string(p) {
-                return Some(s);
-            }
-        }
+        let p = dir.join(w);
+        let Ok(meta) = std::fs::symlink_metadata(&p) else { continue };
+        if !meta.file_type().is_file() || !lyrics::valid_lrc_size(meta.len()) { continue; }
+        let mut raw = Vec::new();
+        let Ok(file) = std::fs::File::open(p) else { continue };
+        if file.take(lyrics::MAX_LRC_BYTES + 1).read_to_end(&mut raw).is_err() { continue; }
+        if !lyrics::valid_lrc_size(raw.len() as u64) { continue; }
+        if let Ok(text) = String::from_utf8(raw) { return Some(text); }
     }
     None
+}
+
+pub fn validate_local_folder(path: &Path) -> Option<PathBuf> {
+    use std::path::Component;
+    use std::os::windows::ffi::OsStrExt;
+    use std::os::windows::fs::MetadataExt;
+    use windows::Win32::Storage::FileSystem::{GetDriveTypeW, FILE_ATTRIBUTE_REPARSE_POINT};
+    use windows::core::PCWSTR;
+
+    if !path.is_absolute() { return None; }
+    let meta = std::fs::symlink_metadata(path).ok()?;
+    if !meta.file_type().is_dir() || meta.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT.0 != 0 { return None; }
+    let Component::Prefix(prefix) = path.components().next()? else { return None };
+    let mut root: Vec<u16> = prefix.as_os_str().encode_wide().collect();
+    root.extend(['\\' as u16, 0]);
+    // SAFETY: `root` is NUL-terminated UTF-16 and remains alive for the synchronous API call.
+    let drive = unsafe { GetDriveTypeW(PCWSTR(root.as_ptr())) };
+    const DRIVE_NO_ROOT_DIR: u32 = 1;
+    const DRIVE_REMOTE: u32 = 4;
+    if drive == DRIVE_REMOTE || drive == DRIVE_NO_ROOT_DIR { return None; }
+    std::fs::canonicalize(path).ok()
+}
+
+pub fn selected_local_folder(config_dir: &Path) -> Option<PathBuf> {
+    let file = config_dir.join("lyrics_folder.txt");
+    let meta = std::fs::metadata(&file).ok()?;
+    if !meta.is_file() || meta.len() > 32 * 1024 { return None; }
+    let raw = std::fs::read_to_string(file).ok()?;
+    let path = PathBuf::from(raw.trim());
+    validate_local_folder(&path)
+}
+
+pub fn save_local_folder(config_dir: &Path, path: &Path) -> std::io::Result<PathBuf> {
+    let checked = validate_local_folder(path).ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "folder lirik harus direktori lokal"))?;
+    let text = checked.to_str().ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "jalur tidak dapat disimpan"))?;
+    std::fs::create_dir_all(config_dir)?;
+    let nonce = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).unwrap_or_default().as_nanos();
+    let temp = config_dir.join(format!("lyrics_folder.{}.{nonce}.tmp", std::process::id()));
+    let mut file = std::fs::OpenOptions::new().write(true).create_new(true).open(&temp)?;
+    if let Err(error) = std::io::Write::write_all(&mut file, text.as_bytes()) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    drop(file);
+    if let Err(error) = std::fs::rename(&temp, config_dir.join("lyrics_folder.txt")) {
+        let _ = std::fs::remove_file(&temp);
+        return Err(error);
+    }
+    Ok(checked)
 }
 
 fn finish(status: impl Fn() -> Option<i32>, cancel: impl Fn(), limit: Duration) -> bool {
@@ -157,6 +211,13 @@ fn lookup(dir: &Path, req: &Request) -> Answer {
     if let Some(s) = local_file(dir, t) {
         return Answer { key, text: Some(s), source: Source::Local };
     }
+    if let Some(folder) = req.local_dir.as_deref().and_then(validate_local_folder) {
+        if folder != dir {
+            if let Some(s) = local_file(&folder, t) {
+                return Answer { key, text: Some(s), source: Source::Local };
+            }
+        }
+    }
     let cache = dir.join("cache");
     let hit = cache.join(format!("{key}.lrc"));
     if let Ok(s) = std::fs::read_to_string(&hit) {
@@ -202,7 +263,7 @@ pub fn spawn(dir: PathBuf, notify: impl Fn() + Send + 'static) -> Lyrics {
             while let Ok(newer) = req_rx.try_recv() {
                 req = newer;
             }
-            let a = lookup(&dir, &req);
+        let a = lookup(&dir, &req);
             if ans_tx.send(a).is_err() {
                 break;
             }
@@ -229,10 +290,37 @@ mod tests {
         let other = Track { title: "AC/DC: T.N.T?".into(), ..t.clone() };
         assert_eq!(local_file(&dir, &other), None);
         assert_eq!(file_safe("AC/DC: T.N.T?"), "AC_DC_ T.N.T_");
-        let a = lookup(&dir, &Request { track: t, online: false });
+        let a = lookup(&dir, &Request { track: t, online: false, local_dir: None });
         assert_eq!(a.source, Source::Local);
-        let none = lookup(&dir, &Request { track: other, online: false });
+        let none = lookup(&dir, &Request { track: other, online: false, local_dir: None });
         assert_eq!((none.text, none.source), (None, Source::None), "luring: tidak menyentuh jaringan");
         let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn local_lrc_rejects_oversized_files() {
+        let dir = std::env::temp_dir().join(format!("archyt-lyrics-size-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        std::fs::write(dir.join("song.lrc"), vec![b'x'; lyrics::MAX_LRC_BYTES as usize + 1]).unwrap();
+        let track = Track { title: "Song".into(), artist: String::new(), album: String::new(), duration_s: None };
+        assert_eq!(local_file(&dir, &track), None);
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn selected_lyrics_folder_round_trips_as_a_local_path() {
+        let root = std::env::temp_dir().join(format!("archyt-lyrics-folder-{}", std::process::id()));
+        let selected = root.join("selected");
+        let _ = std::fs::create_dir_all(&selected);
+        let stored = save_local_folder(&root, &selected).unwrap();
+        assert_eq!(selected_local_folder(&root), Some(stored));
+        assert!(root.join("lyrics_folder.txt").is_file());
+        let second = root.join("second");
+        std::fs::create_dir_all(&second).unwrap();
+        let replaced = save_local_folder(&root, &second).unwrap();
+        assert_eq!(selected_local_folder(&root), Some(replaced));
+        std::fs::write(root.join("lyrics_folder.txt"), "\\\\server\\share").unwrap();
+        assert_eq!(selected_local_folder(&root), None, "network UNC paths are rejected");
+        let _ = std::fs::remove_dir_all(&root);
     }
 }
