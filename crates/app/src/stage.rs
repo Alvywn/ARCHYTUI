@@ -89,6 +89,7 @@ struct St {
 }
 
 static PAUSED: std::sync::Mutex<Vec<(String, Vec<String>)>> = std::sync::Mutex::new(Vec::new());
+static MULTI_MONITOR_NOTICE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
 fn take_paused(app: Option<&str>) -> Vec<Vec<String>> {
     let Ok(mut g) = PAUSED.lock() else { return vec![] };
@@ -243,7 +244,13 @@ pub fn bring_app(path: &str) {
 
 fn sync() {
     let p = prefs::get();
-    let want = p.stage;
+    let multi_monitor = nacre_platform::monitor::enumerate().len() > 1;
+    let want = p.stage && !multi_monitor;
+    if p.stage && multi_monitor && !MULTI_MONITOR_NOTICE.swap(true, std::sync::atomic::Ordering::Relaxed) {
+        log::line("stage", "Scene dinonaktifkan sementara pada konfigurasi multi-monitor; tidak ada jendela yang akan diparkir");
+    } else if !multi_monitor {
+        MULTI_MONITOR_NOTICE.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
     with(|s| {
         if want && !s.active {
             s.activate();
@@ -262,6 +269,10 @@ fn sync() {
         }
         s.apply_icons();
     });
+}
+
+pub fn monitor_configuration_changed() {
+    sync();
 }
 
 fn key_of(path: &str) -> String {

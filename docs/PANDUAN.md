@@ -384,6 +384,8 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - Isi menu klasik yang diisi "malas" oleh app (misalnya daftar berkas terbaru) tidak tampil di Rail.
 - "Paksa Keluar" membuka Task Manager.
 - Setelah Windows melaporkan perubahan layar atau skala pada Rail, Visor, HUD, atau widget, jendela ARCHYT yang hampir seluruhnya di luar semua layar tersambung dipindahkan ke area kerja monitor utama.
+- Scene dinonaktifkan sementara ketika lebih dari satu monitor tersambung. Jika monitor kedua dipasang saat Scene aktif, Scene keluar dan memulihkan jendela yang dikelolanya agar tidak memarkir jendela di luar monitor.
+- Penempatan per-monitor untuk Rail, Visor, Deck, Widgets, HUD, Screen Corners, dan Quick Search belum tersedia. Posisi tetap mengikuti perilaku layar utama yang lama; penyimpanan widget per nama perangkat juga belum tersedia.
 - Diuji pada Windows 11 dengan satu layar utama.
 - Safe mode tidak memuat Quick Panel, Quick Search, Scene, Widgets, dan overlay opsional lain. Reset layout baru diterapkan setelah ARCHYT dimulai ulang.
 

@@ -63,6 +63,7 @@ fn reconcile_monitors() {
         return;
     }
     let moved = nacre_platform::monitor::recover_offscreen_windows();
+    crate::stage::monitor_configuration_changed();
     crate::dock::request_appbar_resync();
     if taskbar::is_hidden() {
         taskbar::reassert();

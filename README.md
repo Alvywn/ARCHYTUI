@@ -458,7 +458,9 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
 action); only Bluetooth audio devices connect from the menu;
 *Send to phone* sends files, not folders; the World Clock uses fixed time zones without daylight saving; tested on Windows 11
-with a single primary display. Layout resets take effect after restarting ARCHYT. Safe mode does not load Quick Panel, Quick
+with a single primary display. Scene is temporarily disabled when more than one display is connected so it cannot park windows
+across displays; Rail, Visor, Deck, Widgets, HUD, Screen Corners and Quick Search still use their existing primary-display placement.
+Per-display selection and widget positions are not implemented yet. Layout resets take effect after restarting ARCHYT. Safe mode does not load Quick Panel, Quick
 Search, Scene, Widgets or the other optional overlays.
 
 ---
