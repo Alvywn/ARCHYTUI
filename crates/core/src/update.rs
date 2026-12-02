@@ -2,6 +2,8 @@ use std::cmp::Ordering;
 
 pub const GITHUB_OWNER: &str = "Alvywn";
 pub const GITHUB_REPO: &str = "ARCHYTUI";
+pub const MAX_INSTALLER_BYTES: u64 = 100 * 1024 * 1024;
+pub const MAX_CHECKSUMS_BYTES: usize = 16 * 1024;
 
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Version {
@@ -85,6 +87,54 @@ pub fn choose_setup_asset<'a>(names: &'a [String], version: &str) -> Option<&'a 
     names.iter().find(|n| n.as_str() == expected).map(String::as_str)
 }
 
+pub fn allowed_release_url(url: &str) -> bool {
+    let Some(rest) = url.strip_prefix("https://") else { return false };
+    if rest.contains(['\\', '#', '@']) || rest.bytes().any(|b| b.is_ascii_whitespace() || b.is_ascii_control()) { return false; }
+    let authority = rest.split('/').next().unwrap_or("");
+    let host = authority.strip_suffix(":443").unwrap_or(authority);
+    matches!(host.to_ascii_lowercase().as_str(), "github.com" | "objects.githubusercontent.com" | "release-assets.githubusercontent.com")
+        && !host.is_empty()
+        && (authority == host || authority == format!("{host}:443"))
+        && rest[authority.len()..].starts_with('/')
+}
+
+pub fn redirect_allowed(location: &str) -> bool { allowed_release_url(location) }
+
+pub fn expected_checksum(sums: &[u8], filename: &str) -> Option<String> {
+    if sums.len() > MAX_CHECKSUMS_BYTES || filename.is_empty() || filename.contains(['/', '\\']) || filename == "." || filename == ".." { return None; }
+    let text = std::str::from_utf8(sums).ok()?;
+    let mut found = None;
+    for line in text.lines() {
+        let (hash, name) = line.split_once("  ").or_else(|| line.split_once(" *"))?;
+        if hash.len() != 64 || !hash.bytes().all(|b| b.is_ascii_hexdigit()) || name.contains(['/', '\\']) || name.is_empty() { return None; }
+        if name == filename {
+            if found.is_some() { return None; }
+            found = Some(hash.to_ascii_lowercase());
+        }
+    }
+    found
+}
+
+pub fn hash_matches(expected: &str, actual: &str) -> bool {
+    expected.len() == 64 && actual.len() == 64
+        && expected.bytes().all(|b| b.is_ascii_hexdigit())
+        && actual.bytes().all(|b| b.is_ascii_hexdigit())
+        && expected.eq_ignore_ascii_case(actual)
+}
+
+pub fn parse_signature_hex(text: &[u8]) -> Option<[u8; 64]> {
+    let text = std::str::from_utf8(text).ok()?;
+    let value = text.strip_suffix("\r\n").or_else(|| text.strip_suffix('\n')).unwrap_or(text);
+    if value.len() != 128 || !value.bytes().all(|b| b.is_ascii_hexdigit()) { return None; }
+    let mut signature = [0u8; 64];
+    for (i, pair) in value.as_bytes().as_chunks::<2>().0.iter().enumerate() {
+        signature[i] = u8::from_str_radix(std::str::from_utf8(pair).ok()?, 16).ok()?;
+    }
+    Some(signature)
+}
+
+pub fn installer_size_allowed(size: u64) -> bool { size > 0 && size <= MAX_INSTALLER_BYTES }
+
 pub fn sanitize_release_notes(text: &str, max_chars: usize) -> String {
     text.chars().filter(|c| !c.is_control() || matches!(c, '\n' | '\t')).take(max_chars).collect()
 }
@@ -132,5 +182,38 @@ mod tests {
         assert_eq!(sanitize_release_notes("abc\u{1b}<b>x</b>", 5), "abc<b");
         assert!(valid_release_url("https://github.com/Alvywn/ARCHYTUI/releases/tag/v1", "Alvywn", "ARCHYTUI"));
         for u in ["http://github.com/Alvywn/ARCHYTUI/releases/tag/v1", "https://github.com.evil/Alvywn/ARCHYTUI/releases/tag/v1", "https://github.com/Alvywn/OTHER/releases/tag/v1", "https://github.com/Alvywn/ARCHYTUI/releases/latest"] { assert!(!valid_release_url(u,"Alvywn","ARCHYTUI")); }
+    }
+    #[test] fn release_download_hosts_and_redirects_are_exact_and_https_only() {
+        for url in ["https://github.com/Alvywn/ARCHYTUI/releases/download/v1/ARCHYT-Setup-1.exe", "https://objects.githubusercontent.com/release/abc?sig=1", "https://release-assets.githubusercontent.com/file"] {
+            assert!(allowed_release_url(url));
+            assert!(redirect_allowed(url));
+        }
+        for url in ["http://github.com/file", "https://github.com.evil/file", "https://evilgithub.com/file", "https://user@github.com/file", "https://github.com:444/file", "https://github.com\\evil/file", "https://github.com/file#fragment"] {
+            assert!(!allowed_release_url(url), "{url}");
+            assert!(!redirect_allowed(url), "{url}");
+        }
+    }
+    #[test] fn checksum_parser_requires_unique_safe_expected_entry() {
+        let sums = b"aabbcc0000000000000000000000000000000000000000000000000000000000  ARCHYT-Setup-1.exe\n";
+        let expected = expected_checksum(sums, "ARCHYT-Setup-1.exe").unwrap();
+        assert!(hash_matches(&expected, &expected.to_uppercase()));
+        assert!(!hash_matches(&expected, &format!("{}1", &expected[..63])));
+        assert!(expected_checksum(sums, "other.exe").is_none());
+        assert!(expected_checksum(b"bad  ../ARCHYT-Setup-1.exe\n", "ARCHYT-Setup-1.exe").is_none());
+        assert!(expected_checksum(b"aabbcc0000000000000000000000000000000000000000000000000000000000  ARCHYT-Setup-1.exe\naabbcc0000000000000000000000000000000000000000000000000000000000  ARCHYT-Setup-1.exe", "ARCHYT-Setup-1.exe").is_none());
+        assert!(expected_checksum(&vec![b'a'; MAX_CHECKSUMS_BYTES + 1], "ARCHYT-Setup-1.exe").is_none());
+    }
+    #[test] fn installer_size_has_hard_limit() {
+        assert!(installer_size_allowed(1));
+        assert!(installer_size_allowed(MAX_INSTALLER_BYTES));
+        assert!(!installer_size_allowed(MAX_INSTALLER_BYTES + 1));
+        assert!(!installer_size_allowed(0));
+    }
+    #[test] fn signature_text_is_exact_hex_with_optional_newline() {
+        let hex = "ab".repeat(64);
+        assert_eq!(parse_signature_hex(hex.as_bytes()).unwrap()[0], 0xab);
+        assert!(parse_signature_hex(format!("{hex}\n").as_bytes()).is_some());
+        assert!(parse_signature_hex(format!("{hex}extra").as_bytes()).is_none());
+        assert!(parse_signature_hex(format!("{}zz", &hex[..126]).as_bytes()).is_none());
     }
 }
