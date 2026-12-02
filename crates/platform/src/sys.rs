@@ -146,8 +146,9 @@ pub fn clean_memory() -> u64 {
     if let Some(exe) = memreduct_exe() {
         let _ = std::process::Command::new(exe).arg("-clean").spawn();
     }
+    // SAFETY: Iterates real active PIDs from Toolhelp32 snapshot; each opened handle is closed.
     unsafe {
-        for pid in (8..65536u32).step_by(4) {
+        for pid in crate::wins::enumerate::all_pids() {
             if let Ok(h) = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION | PROCESS_SET_QUOTA, false, pid) {
                 let _ = SetProcessWorkingSetSize(h, usize::MAX, usize::MAX);
                 let _ = CloseHandle(h);

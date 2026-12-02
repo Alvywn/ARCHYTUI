@@ -4,6 +4,9 @@ use windows::core::BOOL;
 use windows::Win32::Foundation::{CloseHandle, HANDLE, HWND, LPARAM};
 use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::Security::{GetTokenInformation, TokenElevation, TOKEN_ELEVATION, TOKEN_QUERY};
+use windows::Win32::System::Diagnostics::ToolHelp::{
+    CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W, TH32CS_SNAPPROCESS,
+};
 use windows::Win32::System::Threading::{
     OpenProcess, OpenProcessToken, QueryFullProcessImageNameW, PROCESS_NAME_WIN32, PROCESS_QUERY_LIMITED_INFORMATION,
 };
@@ -84,13 +87,41 @@ pub fn is_hwnd_elevated(hwnd: isize) -> (u32, bool) {
     (pid, is_pid_elevated(pid))
 }
 
+pub fn all_pids() -> Vec<u32> {
+    let mut pids = Vec::new();
+    // SAFETY: `CreateToolhelp32Snapshot` returns a valid handle or `Err`. When `Ok`,
+    // `PROCESSENTRY32W` has `dwSize` initialized to its exact byte size and `CloseHandle`
+    // is always called before returning.
+    unsafe {
+        let Ok(snap) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return pids;
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snap, &mut entry).is_ok() {
+            loop {
+                if entry.th32ProcessID != 0 {
+                    pids.push(entry.th32ProcessID);
+                }
+                if Process32NextW(snap, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snap);
+    }
+    pids
+}
+
 pub fn running_pids_of_exe(exe_path: &str) -> Vec<u32> {
     let want_full = exe_path.to_lowercase();
     let want_file = want_full.rsplit(['\\', '/']).next().unwrap_or(&want_full);
     let has_sep = exe_path.contains(['\\', '/']);
     let mut out = Vec::new();
     let own = std::process::id();
-    for pid in (8..65536u32).step_by(4) {
+    for pid in all_pids() {
         if pid == own {
             continue;
         }
@@ -215,4 +246,15 @@ pub fn list(own_pid: u32) -> Vec<Win> {
         let _ = EnumWindows(Some(each), LPARAM(&mut ctx as *mut Ctx as isize));
     }
     ctx.out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::all_pids;
+
+    #[test]
+    fn all_pids_includes_current_process() {
+        let pids = all_pids();
+        assert!(pids.contains(&std::process::id()));
+    }
 }

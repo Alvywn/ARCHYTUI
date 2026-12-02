@@ -167,7 +167,7 @@ pub fn running() -> Vec<TrayApp> {
     let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()).to_lowercase();
 
     let mut by_exe: HashMap<String, TrayApp> = HashMap::new();
-    for pid in (8..65536u32).step_by(4) {
+    for pid in enumerate::all_pids() {
         if pid == own_pid {
             continue;
         }
