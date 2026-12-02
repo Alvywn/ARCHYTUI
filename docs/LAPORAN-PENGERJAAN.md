@@ -17,6 +17,7 @@ Laporan ini merangkum pekerjaan bertahap sesuai permintaan proyek. Versi aplikas
 | 4f. Scene dan Overview | Selesai dengan pembatasan | Scene dinonaktifkan pada konfigurasi multi-monitor; Overview dibatasi ke monitor utama. |
 | Kenyamanan harian 1. World Clock DST | Selesai | Zona IANA mengikuti DST Windows; `widgets.txt` lama tetap terbaca. |
 | Kenyamanan harian 2. Aksi Screen Corners/Quick Search | Sebagian | Snap aktif-window dan validasi URL tersedia; konfigurasi skrip dan layout bernama belum tersedia. |
+| Bagian B. Ekspor/impor setelan | Selesai implementasi; uji manual diperlukan | Bundle `.archyt` berversi, validasi ketat, pratinjau, konfirmasi path Rail, dan backup sebelum impor. |
 
 ## Langkah 1 — Mode aman dan pemulihan
 
@@ -280,3 +281,19 @@ Build `0.4.1` berhasil menghasilkan `dist\ARCHYT-Setup-0.4.1.exe`, `dist\ARCHYT-
 **Perlu uji manual:** belum diuji dengan klik UI pada desktop Windows atau VM; belum ada rilis ARCHYT di GitHub untuk menguji redirect, pembatalan, portable-vs-installer, dan instalasi sampai halaman installer terbuka. Untuk rilis publik, unggah empat aset dengan tag yang sama: setup, ZIP portable, `SHA256SUMS.txt`, dan `SHA256SUMS.txt.sig`.
 
 **Keputusan desain akhir:** kegagalan signature/hash selalu fail-closed. Build rilis tanpa private key tetap diizinkan untuk distribusi manual, tetapi aplikasi tidak memasang otomatis. Rotasi public key membuat binary lama menolak signature baru, sehingga pengguna lama perlu memperbarui manual satu kali. Tidak ada fitur A2 yang dibatalkan.
+
+## Bagian B - Ekspor dan impor setelan
+
+**Status: Selesai implementasi; uji alur UI pada Windows nyata masih perlu dilakukan.** Studi kelayakan menemukan semua data konfigurasi yang diminta sudah berupa file teks lokal. Tidak perlu dependensi baru atau jaringan. Dialog ekspor memakai `IFileSaveDialog`; impor memakai `IFileOpenDialog`. `actions.txt` saat ini hanya menyimpan shortcut untuk ID aksi yang dikenal, tanpa URL atau perintah bebas, sehingga importer menerima hanya ID dan tombol yang ada di allowlist. Path program di `pins.txt` divalidasi; importer meminta konfirmasi terpisah sebelum menambahkannya. Path tidak dijalankan saat impor.
+
+Format `ARCHYT-BUNDLE 1` mendukung deklarasi `type=settings|theme|iconpack`, hingga 16 bagian, batas 8 MiB total dan 4 MiB per bagian, baris maksimal 4 KiB, batas nama/kunci/nilai, validasi UTF-8, karakter kontrol, dan nama bagian unik. Versi masa depan ditolak secara eksplisit. Bundle setelan mencakup `settings.cfg`, `cc_layout.txt`, `widgets.txt`, `actions.txt`, dan `pins.txt`; entri tak dikenal pada skema setelan/aksi diabaikan. Nilai kunci yang dikenal harus cocok dengan nilai hasil parse kanonis (termasuk rentang). File kosong, terpotong, duplikat, UTF-8 rusak, besar, kunci berbahaya, dan path jaringan/relatif ditolak.
+
+Ekspor mengecualikan riwayat dan pin clipboard, `lyrics_online`, semua `update_*`, pilihan monitor, catatan, log, `parked.txt` dan `opening.txt`. Impor mempertahankan seluruh nilai privasi/jaringan dan monitor lokal, memperlihatkan jumlah setelan yang berubah, kemudian meminta persetujuan sebelum menulis. Semua isi ditulis ke file sementara lebih dulu; file lama disalin sebagai `*.bak`, lalu tiap file dipindahkan melalui rename. Jika langkah rename gagal, penggantian yang sudah berjalan dipulihkan. Karena NTFS tidak menyediakan transaksi atomik lintas beberapa file, rollback best-effort menjadi risiko yang tersisa bila proses Windows mati tepat di tengah commit beberapa file. Setelah sukses, pengaturan aktif dimuat ulang dan aplikasi meminta restart untuk layout serta daftar Rail.
+
+**File berubah:** `crates/core/src/bundle.rs`, `crates/core/src/lib.rs`, `crates/app/src/settings_bundle.rs`, `crates/app/src/main.rs`, `crates/app/src/prefs.rs`, `crates/app/src/settings_win.rs`, `crates/platform/src/pick.rs`, `crates/core/src/i18n.rs`, `README.md`, `docs/PANDUAN.md`, dan laporan ini.
+
+**Verifikasi otomatis:** `cargo check --workspace`, `cargo test --workspace` (core 241 lulus/1 diabaikan, app 10 lulus, platform 26 lulus/1 diabaikan), `cargo build --release`, dan `cargo clippy --workspace --all-targets` selesai dengan kode keluar 0. Clippy tetap menampilkan warning lama di banyak file yang tidak diubah untuk Bagian B; tak ada warning baru dari parser, importer, atau pemilih file. Tes core mencakup round-trip, perlindungan nilai lokal, kunci asing/berbahaya, input rusak, ukuran, duplikasi, dan path pin tak aman.
+
+**Risiko/uji manual:** dialog Windows, konfirmasi overwrite ekspor, backup file lama, gagal tulis, dan restart setelah impor belum diuji melalui klik UI. Uji pada dua instance konfigurasi perlu memastikan export-import mempertahankan setting yang dapat dibagikan, tidak pernah mengaktifkan update/lirik online, serta menolak file rusak tanpa mengubah file aktif.
+
+**Commit implementasi:** `8447297` (`feat(settings): export and import settings bundles`). Tidak ada fitur Bagian B yang dibatalkan. Keputusan konservatif: path Rail hanya diimpor sesudah persetujuan khusus; informasi monitor dan pilihan privasi tetap berasal dari perangkat lokal.
