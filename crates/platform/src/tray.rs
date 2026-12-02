@@ -2,11 +2,13 @@ use crate::wins::{enumerate, focus, names};
 use crate::launch;
 use std::collections::{HashMap, HashSet};
 use windows::core::{w, BOOL, HSTRING, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WAIT_OBJECT_0};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ,
 };
-use windows::Win32::System::Threading::{OpenProcess, TerminateProcess, PROCESS_TERMINATE};
+use windows::Win32::System::Threading::{
+    OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
 };
@@ -221,35 +223,66 @@ pub fn open_or_focus(app: &TrayApp) {
 }
 
 pub fn quit(app: &TrayApp) {
-    let pids: HashSet<u32> = app.pids.iter().copied().collect();
-    struct Ctx {
-        pids: HashSet<u32>,
-    }
-    unsafe extern "system" fn close_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
-        let ctx = &*(lp.0 as *mut Ctx);
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if ctx.pids.contains(&pid) {
-            let _ = PostMessageW(Some(hwnd), WM_CLOSE, windows::Win32::Foundation::WPARAM(0), windows::Win32::Foundation::LPARAM(0));
+    let pid_list = app.pids.clone();
+    let exe = app.exe.clone();
+    let _ = std::thread::Builder::new().name("archyt-tray-quit".into()).spawn(move || {
+        struct Ctx {
+            pids: HashSet<u32>,
         }
-        BOOL(1)
-    }
-    let mut ctx = Ctx { pids };
-    let mut elevated_pids = Vec::new();
-    unsafe {
-        let _ = EnumWindows(Some(close_cb), LPARAM(&mut ctx as *mut Ctx as isize));
-        for &pid in &app.pids {
-            if let Ok(h) = OpenProcess(PROCESS_TERMINATE, false, pid) {
-                let _ = TerminateProcess(h, 0);
-                let _ = CloseHandle(h);
-            } else if enumerate::is_pid_elevated(pid) {
-                elevated_pids.push(pid);
+        unsafe extern "system" fn close_cb(hwnd: HWND, lp: LPARAM) -> BOOL {
+            // SAFETY: `lp` points to stack-allocated `Ctx` valid for the synchronous `EnumWindows` call.
+            let ctx = &*(lp.0 as *mut Ctx);
+            let mut pid = 0u32;
+            GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if ctx.pids.contains(&pid) {
+                let _ = PostMessageW(
+                    Some(hwnd),
+                    WM_CLOSE,
+                    windows::Win32::Foundation::WPARAM(0),
+                    windows::Win32::Foundation::LPARAM(0),
+                );
+            }
+            BOOL(1)
+        }
+        let mut ctx = Ctx { pids: pid_list.iter().copied().collect() };
+        // SAFETY: `close_cb` only reads `ctx` during `EnumWindows` and posts `WM_CLOSE`.
+        unsafe {
+            let _ = EnumWindows(Some(close_cb), LPARAM(&mut ctx as *mut Ctx as isize));
+        }
+
+        let mut handles = Vec::new();
+        let mut elevated_pids = Vec::new();
+        for &pid in &pid_list {
+            // SAFETY: Opening a process handle for synchronize+terminate; all opened handles are
+            // closed below in every path.
+            unsafe {
+                if let Ok(h) = OpenProcess(PROCESS_SYNCHRONIZE | PROCESS_TERMINATE, false, pid) {
+                    handles.push(h);
+                } else if enumerate::is_pid_elevated(pid) {
+                    elevated_pids.push(pid);
+                }
             }
         }
-    }
-    if !elevated_pids.is_empty() {
-        let exe = app.exe.clone();
-        let _ = std::thread::Builder::new().name("archyt-tray-quit".into()).spawn(move || {
+
+        // Give each non-elevated process up to 1.8 s to handle WM_CLOSE and save state cleanly.
+        let deadline = std::time::Instant::now() + std::time::Duration::from_millis(1800);
+        for h in handles {
+            let rem = deadline
+                .saturating_duration_since(std::time::Instant::now())
+                .as_millis()
+                .min(u32::MAX as u128) as u32;
+            // SAFETY: `h` was returned by `OpenProcess` with `PROCESS_SYNCHRONIZE | PROCESS_TERMINATE`
+            // and is closed immediately after waiting / terminating.
+            unsafe {
+                let res = WaitForSingleObject(h, rem);
+                if res != WAIT_OBJECT_0 {
+                    let _ = TerminateProcess(h, 0);
+                }
+                let _ = CloseHandle(h);
+            }
+        }
+
+        if !elevated_pids.is_empty() {
             if launch::try_stop_skip_uac_task(&exe) {
                 std::thread::sleep(std::time::Duration::from_millis(160));
             }
@@ -257,8 +290,8 @@ pub fn quit(app: &TrayApp) {
             if !alive.is_empty() {
                 focus::close_elevated_pids(alive, true);
             }
-        });
-    }
+        }
+    });
 }
 
 #[cfg(test)]
