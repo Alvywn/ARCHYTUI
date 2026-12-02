@@ -1,4 +1,5 @@
 pub mod appcat;
+pub mod clipboard;
 pub mod controls;
 pub mod dock;
 pub mod i18n;

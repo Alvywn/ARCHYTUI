@@ -1,4 +1,5 @@
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::path::Path;
 use std::sync::Mutex;
 use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{GlobalFree, HWND, LPARAM, LRESULT, WPARAM};
@@ -11,10 +12,11 @@ use windows::Win32::System::Memory::{GlobalAlloc, GlobalLock, GlobalSize, Global
 use windows::Win32::UI::WindowsAndMessaging::*;
 
 const CF_UNICODETEXT: u32 = 13;
-const KEEP_SECS: i64 = 8 * 3600;
-const MAX_ITEMS: usize = 100;
-const MAX_CHARS: usize = 4000;
 const MAX_UTF16_UNITS: usize = 200_000;
+const CF_DIB: u32 = 8;
+const CF_DIBV5: u32 = 17;
+
+pub use nacre_core::clipboard::Entry;
 
 fn max_utf16_units(byte_len: usize) -> usize {
     (byte_len / 2).min(MAX_UTF16_UNITS)
@@ -25,40 +27,38 @@ fn decode_bounded_utf16(buf: &[u16]) -> String {
     String::from_utf16_lossy(&buf[..n])
 }
 
-#[derive(Clone, Debug)]
-pub struct Entry {
-    pub at: i64,
-    pub text: String,
-}
-
 static HISTORY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
 static ENABLED: AtomicBool = AtomicBool::new(true);
+static IMAGES_ENABLED: AtomicBool = AtomicBool::new(false);
+static IMAGE_HISTORY: Mutex<Vec<ImageEntry>> = Mutex::new(Vec::new());
+static NEXT_IMAGE_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
 static HWND_LISTENER: std::sync::atomic::AtomicIsize = std::sync::atomic::AtomicIsize::new(0);
+
+#[derive(Clone)]
+pub struct ImageEntry {
+    pub id: u64,
+    pub at: i64,
+    pub preview: crate::icons::Bitmap,
+}
 
 fn now_secs() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
 }
 
 pub fn push(history: &mut Vec<Entry>, text: &str, now: i64) {
-    let t = text.trim_end_matches(['\r', '\n', '\0']);
-    if t.trim().is_empty() {
-        return;
-    }
-    let t: String = t.chars().take(MAX_CHARS).collect();
-    history.retain(|e| e.text != t && now - e.at <= KEEP_SECS);
-    history.insert(0, Entry { at: now, text: t });
-    history.truncate(MAX_ITEMS);
+    nacre_core::clipboard::push(history, text, now);
 }
 
 pub fn history() -> Vec<Entry> {
     let now = now_secs();
     let mut g = HISTORY.lock().unwrap();
-    g.retain(|e| now - e.at <= KEEP_SECS);
+    nacre_core::clipboard::prune(&mut g, now);
     g.clone()
 }
 
 pub fn clear() {
     HISTORY.lock().unwrap().clear();
+    IMAGE_HISTORY.lock().unwrap().clear();
 }
 
 pub fn set_enabled(on: bool) {
@@ -72,8 +72,188 @@ pub fn enabled() -> bool {
     ENABLED.load(Ordering::Relaxed)
 }
 
+pub fn toggle_pin(text: &str) -> Option<bool> {
+    nacre_core::clipboard::toggle_pin(&mut HISTORY.lock().unwrap(), text)
+}
+
+pub fn set_images_enabled(on: bool) {
+    IMAGES_ENABLED.store(on, Ordering::Relaxed);
+    if !on {
+        IMAGE_HISTORY.lock().unwrap().clear();
+    }
+}
+
+pub fn image_history() -> Vec<ImageEntry> {
+    IMAGE_HISTORY.lock().unwrap().clone()
+}
+
+pub fn image_by_id(id: u64) -> Option<ImageEntry> {
+    IMAGE_HISTORY.lock().unwrap().iter().find(|e| e.id == id).cloned()
+}
+
+pub fn image_memory_bytes() -> usize {
+    IMAGE_HISTORY.lock().unwrap().iter().map(|e| e.preview.bgra.len()).sum()
+}
+
+pub fn save_pins(path: &Path) -> std::io::Result<()> {
+    let bytes = nacre_core::clipboard::encode_pins(&HISTORY.lock().unwrap());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(path, bytes)
+}
+
+pub fn load_pins(path: &Path) {
+    let Ok(bytes) = std::fs::read(path) else { return };
+    if bytes.len() > nacre_core::clipboard::MAX_ITEMS * (nacre_core::clipboard::MAX_CHARS * 4 + 16) {
+        return;
+    }
+    let mut pins = nacre_core::clipboard::decode_pins(&bytes, now_secs());
+    let mut h = HISTORY.lock().unwrap();
+    for p in pins.drain(..) {
+        if let Some(old) = h.iter_mut().find(|e| e.text == p.text) {
+            old.pinned = true;
+        } else if h.len() < nacre_core::clipboard::MAX_ITEMS {
+            h.push(p);
+        } else if let Some(oldest_unpinned) = h.iter().rposition(|e| !e.pinned) {
+            h.remove(oldest_unpinned);
+            h.push(p);
+        }
+    }
+}
+
+pub fn forget_saved_pins(path: &Path) -> std::io::Result<()> {
+    match std::fs::remove_file(path) {
+        Ok(()) => Ok(()),
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => Ok(()),
+        Err(e) => Err(e),
+    }
+}
+
 fn opted_out(exclude: bool, can_include: Option<&[u8]>) -> bool {
     exclude || can_include.is_some_and(|b| b.len() < 4 || b[..4] == [0; 4])
+}
+
+/// # Safety
+/// The caller must have the clipboard open for this thread.
+unsafe fn opted_out_open() -> bool {
+    let exclude = RegisterClipboardFormatW(w!("ExcludeClipboardContentFromMonitorProcessing"));
+    if exclude != 0 && IsClipboardFormatAvailable(exclude).is_ok() {
+        return true;
+    }
+    let format = RegisterClipboardFormatW(w!("CanIncludeInClipboardHistory"));
+    if format == 0 || IsClipboardFormatAvailable(format).is_err() {
+        return false;
+    }
+    let Ok(handle) = GetClipboardData(format) else { return true };
+    let global = windows::Win32::Foundation::HGLOBAL(handle.0);
+    // SAFETY: the clipboard is open and owns this HGLOBAL; GlobalLock returns a readable view
+    // whose length is bounded by GlobalSize and immediately unlocked below.
+    let ptr = unsafe { GlobalLock(global) as *const u8 };
+    if ptr.is_null() {
+        return true;
+    }
+    let len = unsafe { GlobalSize(global).min(4) };
+    // SAFETY: ptr is locked and len is no greater than the clipboard allocation size.
+    let value = unsafe { std::slice::from_raw_parts(ptr, len) };
+    let blocked = opted_out(false, Some(value));
+    // SAFETY: global was successfully locked above and remains valid until CloseClipboard.
+    let _ = unsafe { GlobalUnlock(global) };
+    blocked
+}
+
+fn bitmap_file_from_dib(dib: &[u8]) -> Option<Vec<u8>> {
+    if dib.len() < 40 {
+        return None;
+    }
+    let u32_at = |i: usize| -> Option<u32> { Some(u32::from_le_bytes(dib.get(i..i + 4)?.try_into().ok()?)) };
+    let i32_at = |i: usize| -> Option<i32> { Some(i32::from_le_bytes(dib.get(i..i + 4)?.try_into().ok()?)) };
+    let u16_at = |i: usize| -> Option<u16> { Some(u16::from_le_bytes(dib.get(i..i + 2)?.try_into().ok()?)) };
+    let header = u32_at(0)? as usize;
+    let (w, h, planes, bits, compression, colors) = (
+        i32_at(4)?, i32_at(8)?, u16_at(12)?, u16_at(14)?, u32_at(16)?, u32_at(32)?,
+    );
+    let supported_compression = compression == 0 || (compression == 3 && bits == 32 && header >= 108);
+    if !(40..=124).contains(&header)
+        || w <= 0
+        || h == 0
+        || h.unsigned_abs() > 16_384
+        || w > 16_384
+        || planes != 1
+        || !matches!(bits, 24 | 32)
+        || !supported_compression
+        || colors != 0
+        || header > dib.len()
+    {
+        return None;
+    }
+    let row_bits = usize::try_from(w).ok()?.checked_mul(bits as usize)?;
+    let stride = row_bits.checked_add(31)?.checked_div(32)?.checked_mul(4)?;
+    let pixels = stride.checked_mul(h.unsigned_abs() as usize)?;
+    let offset = header;
+    if offset.checked_add(pixels)? > dib.len() {
+        return None;
+    }
+    let file_size = 14usize.checked_add(dib.len())?;
+    let file_size_u32 = u32::try_from(file_size).ok()?;
+    let mut bmp = Vec::with_capacity(file_size);
+    bmp.extend_from_slice(b"BM");
+    bmp.extend_from_slice(&file_size_u32.to_le_bytes());
+    bmp.extend_from_slice(&[0; 4]);
+    bmp.extend_from_slice(&u32::try_from(14 + offset).ok()?.to_le_bytes());
+    bmp.extend_from_slice(dib);
+    Some(bmp)
+}
+
+/// # Safety
+/// `hwnd` must be a valid window handle used by the clipboard listener.
+unsafe fn read_image(hwnd: HWND) -> Option<crate::icons::Bitmap> {
+    for _ in 0..6 {
+        if OpenClipboard(Some(hwnd)).is_ok() {
+            let bitmap = (|| {
+                if unsafe { opted_out_open() } {
+                    return None;
+                }
+                let format = if IsClipboardFormatAvailable(CF_DIBV5).is_ok() { CF_DIBV5 } else { CF_DIB };
+                if IsClipboardFormatAvailable(format).is_err() {
+                    return None;
+                }
+                let handle = GetClipboardData(format).ok()?;
+                let global = windows::Win32::Foundation::HGLOBAL(handle.0);
+                let size = GlobalSize(global);
+                if !nacre_core::clipboard::image_fits_limits(size, IMAGE_HISTORY.lock().unwrap().len()) {
+                    return None;
+                }
+                // SAFETY: global is a clipboard-owned DIB HGLOBAL while the clipboard is open.
+                let ptr = unsafe { GlobalLock(global) as *const u8 };
+                if ptr.is_null() {
+                    return None;
+                }
+                // SAFETY: the locked DIB spans exactly GlobalSize(global) bytes.
+                let raw = unsafe { std::slice::from_raw_parts(ptr, size) }.to_vec();
+                // SAFETY: global was locked above; release it before closing the clipboard.
+                let _ = unsafe { GlobalUnlock(global) };
+                let bmp = bitmap_file_from_dib(&raw)?;
+                crate::wic::decode_square(&bmp, nacre_core::clipboard::PREVIEW_EDGE as u32)
+            })();
+            let _ = CloseClipboard();
+            return bitmap;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(12));
+    }
+    None
+}
+
+fn push_image(preview: crate::icons::Bitmap, at: i64) {
+    let mut images = IMAGE_HISTORY.lock().unwrap();
+    if images.len() >= nacre_core::clipboard::MAX_IMAGE_ITEMS {
+        images.pop();
+    }
+    images.insert(0, ImageEntry {
+        id: NEXT_IMAGE_ID.fetch_add(1, Ordering::Relaxed),
+        at,
+        preview,
+    });
 }
 
 unsafe fn read_text(hwnd: HWND) -> Option<String> {
@@ -129,6 +309,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         if ENABLED.load(Ordering::Relaxed) {
             if let Some(t) = read_text(hwnd) {
                 push(&mut HISTORY.lock().unwrap(), &t, now_secs());
+            }
+            if IMAGES_ENABLED.load(Ordering::Relaxed) {
+                if let Some(preview) = read_image(hwnd) {
+                    push_image(preview, now_secs());
+                }
             }
         }
         return LRESULT(0);
@@ -201,6 +386,7 @@ fn _unused(_: PCWSTR) {}
 #[cfg(test)]
 mod tests {
     use super::*;
+    use nacre_core::clipboard::{KEEP_SECS, MAX_CHARS, MAX_ITEMS};
 
     #[test]
     fn penanda_sensitif_diabaikan() {
@@ -271,5 +457,21 @@ mod tests {
         assert_eq!(decode_bounded_utf16(&[b'A' as u16, b'B' as u16, 0, b'C' as u16]), "AB");
         assert_eq!(decode_bounded_utf16(&[b'A' as u16, b'B' as u16]), "AB");
         assert_eq!(decode_bounded_utf16(&[]), "");
+    }
+
+    #[test]
+    fn dib_conversion_accepts_bounded_24_bit_bitmap_and_rejects_bad_header() {
+        let mut dib = vec![0u8; 44];
+        dib[0..4].copy_from_slice(&40u32.to_le_bytes());
+        dib[4..8].copy_from_slice(&1i32.to_le_bytes());
+        dib[8..12].copy_from_slice(&1i32.to_le_bytes());
+        dib[12..14].copy_from_slice(&1u16.to_le_bytes());
+        dib[14..16].copy_from_slice(&24u16.to_le_bytes());
+        dib[40..44].copy_from_slice(&[3, 2, 1, 0]);
+        let bmp = bitmap_file_from_dib(&dib).unwrap();
+        assert_eq!(&bmp[..2], b"BM");
+        assert_eq!(u32::from_le_bytes(bmp[10..14].try_into().unwrap()), 54);
+        dib[4..8].copy_from_slice(&(-1i32).to_le_bytes());
+        assert!(bitmap_file_from_dib(&dib).is_none());
     }
 }

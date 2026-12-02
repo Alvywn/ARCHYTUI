@@ -85,6 +85,7 @@ enum RKind {
     Action(usize),
     File,
     Clip,
+    ClipImage(u64),
 }
 
 #[derive(Clone)]
@@ -106,6 +107,7 @@ enum HitKind {
     More,
     MoreItem,
     CopyRow(usize),
+    TogglePin(usize),
     FType(usize),
 }
 
@@ -368,7 +370,12 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
             })
         });
         prefs::listen(hwnd);
-        clipboard::set_enabled(prefs::get().clipboard_history);
+        let settings = prefs::get();
+        clipboard::set_enabled(settings.clipboard_history);
+        clipboard::set_images_enabled(settings.clipboard_images);
+        if settings.clipboard_save_pins {
+            clipboard::load_pins(&paths::config_dir().join("clipboard-pins.txt"));
+        }
         apps::refresh(move || {
             let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APPS, WPARAM(0), LPARAM(0));
         });
@@ -810,6 +817,23 @@ impl Spot {
         Some((s, w as f32 * k, h as f32 * k))
     }
 
+    fn clipboard_surface(
+        &mut self,
+        id: u64,
+        box_px: f32,
+    ) -> Option<(CompositionDrawingSurface, f32, f32)> {
+        let key = format!("clipboard:{id}");
+        if !self.thumb_surf.contains_key(&key) {
+            let image = clipboard::image_by_id(id)?;
+            let b = image.preview;
+            let s = self.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok()?;
+            self.thumb_surf.insert(key.clone(), (s, b.w, b.h));
+        }
+        let (s, w, h) = self.thumb_surf.get(&key)?.clone();
+        let k = (box_px / w as f32).min(box_px / h as f32);
+        Some((s, w as f32 * k, h as f32 * k))
+    }
+
     fn suggestions(&self) -> Vec<usize> {
         let mut out: Vec<usize> = Vec::new();
         let key = |p: &str| p.replace('/', "\\").to_lowercase();
@@ -1015,21 +1039,32 @@ impl Spot {
                 }
             }
             Mode::Clipboard => {
-                let ql = q.to_lowercase();
-                for e in clipboard::history() {
-                    if ql.is_empty() || e.text.to_lowercase().contains(&ql) {
-                        let first = e.text.lines().next().unwrap_or("").trim().to_string();
-                        let sub = format!(
-                            "{} \u{00B7} {} {}",
-                            prefs::tr("teks"),
-                            prefs::tr("Disalin"),
-                            clip_time(e.at)
-                        );
+                let entries = clipboard::history();
+                for i in nacre_core::clipboard::filtered_indices(&entries, &q) {
+                    let e = &entries[i];
+                    let first = e.text.lines().next().unwrap_or("").trim().to_string();
+                    let pin = if e.pinned { format!("{} \u{00B7} ", prefs::tr("Disematkan")) } else { String::new() };
+                    let sub = format!(
+                        "{pin}{} \u{00B7} {} {}",
+                        prefs::tr("teks"),
+                        prefs::tr("Disalin"),
+                        clip_time(e.at)
+                    );
+                    self.rows.push(Row {
+                        kind: RKind::Clip,
+                        title: first,
+                        sub,
+                        path: e.text.clone(),
+                    });
+                }
+                let image_label = prefs::tr("Gambar clipboard").to_lowercase();
+                if q.is_empty() || image_label.contains(&q.to_lowercase()) {
+                    for image in clipboard::image_history() {
                         self.rows.push(Row {
-                            kind: RKind::Clip,
-                            title: first,
-                            sub,
-                            path: e.text.clone(),
+                            kind: RKind::ClipImage(image.id),
+                            title: prefs::tr("Gambar clipboard").to_string(),
+                            sub: format!("{} {}", prefs::tr("Disalin"), clip_time(image.at)),
+                            path: image.id.to_string(),
                         });
                     }
                 }
@@ -2205,11 +2240,16 @@ impl Spot {
                     );
                     self.glyph(area, "\u{E8A5}", icx, icy, 14.0 * d, [120, 120, 128], 1.0);
                 }
+                RKind::ClipImage(id) => {
+                    if let Some((surface, sw, sh)) = self.clipboard_surface(*id, ic) {
+                        self.sprite(area, &surface, icx - sw / 2.0, icy - sh / 2.0, sw, sh, 1.0);
+                    }
+                }
             }
             let tx = 22.0 * d + ic + 14.0 * d;
             let max_w = w
                 - tx
-                - if matches!(row.kind, RKind::Clip) {
+                - if matches!(row.kind, RKind::Clip | RKind::ClipImage(_)) {
                     64.0 * d
                 } else {
                     150.0 * d
@@ -2265,6 +2305,21 @@ impl Spot {
                 self.text(area, &label, r.0 + 9.0 * d, icy, cpx, 500, fg, 0.75, cw);
             }
             if matches!(row.kind, RKind::Clip) {
+                let pinned = row.sub.contains(prefs::tr("Disematkan"));
+                let pin_rect: Rect = (w - 82.0 * d, icy - 13.0 * d, 26.0 * d, 26.0 * d);
+                self.rect(
+                    area,
+                    pin_rect,
+                    13.0 * d,
+                    Color {
+                        A: if pinned { 92 } else { 30 },
+                        R: if pinned { 255 } else { fg[0] },
+                        G: if pinned { 204 } else { fg[1] },
+                        B: if pinned { 0 } else { fg[2] },
+                    },
+                );
+                self.glyph(area, "\u{E718}", pin_rect.0 + 13.0 * d, icy, 12.0 * d, fg, 0.9);
+                self.hits.push((pin_rect, HitKind::TogglePin(i)));
                 let r: Rect = (w - 48.0 * d, icy - 13.0 * d, 26.0 * d, 26.0 * d);
                 self.rect(
                     area,
@@ -2294,6 +2349,7 @@ impl Spot {
             RKind::Calc => Run::Nothing,
             RKind::Action(i) => Run::Action(ACTIONS[i].id),
             RKind::Clip => Run::Copy(r.path),
+            RKind::ClipImage(_) => Run::Nothing,
         }
     }
 
@@ -2483,7 +2539,9 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             LRESULT(0)
         }
         m if m == prefs::WM_PREFS => {
-            clipboard::set_enabled(prefs::get().clipboard_history);
+            let settings = prefs::get();
+            clipboard::set_enabled(settings.clipboard_history);
+            clipboard::set_images_enabled(settings.clipboard_images);
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
@@ -2747,6 +2805,9 @@ unsafe extern "system" fn spot_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         match s.mode {
                             Mode::Clipboard => {
                                 clipboard::clear();
+                                if prefs::get().clipboard_save_pins {
+                                    let _ = clipboard::forget_saved_pins(&paths::config_dir().join("clipboard-pins.txt"));
+                                }
                                 s.rebuild_rows();
                                 s.render();
                                 Run::Nothing
@@ -2773,6 +2834,20 @@ unsafe extern "system" fn spot_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         .get(i)
                         .map(|r| Run::Copy(r.path.clone()))
                         .unwrap_or(Run::Nothing),
+                    HitKind::TogglePin(i) => {
+                        let text = s.rows.get(i).filter(|r| matches!(r.kind, RKind::Clip)).map(|r| r.path.clone());
+                        if let Some(text) = text {
+                            let _ = clipboard::toggle_pin(&text);
+                            if prefs::get().clipboard_save_pins {
+                                if let Err(e) = clipboard::save_pins(&paths::config_dir().join("clipboard-pins.txt")) {
+                                    log::line("clipboard", &format!("gagal menyimpan pin: {e}"));
+                                }
+                            }
+                            s.rebuild_rows();
+                            s.render();
+                        }
+                        Run::Nothing
+                    }
                 }
             })
             .unwrap_or(Run::Nothing);

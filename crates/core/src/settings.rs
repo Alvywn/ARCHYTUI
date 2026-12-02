@@ -388,6 +388,8 @@ pub struct Settings {
     pub dock_plates: bool,
     pub above_fullscreen: bool,
     pub clipboard_history: bool,
+    pub clipboard_save_pins: bool,
+    pub clipboard_images: bool,
     pub icon_style: IconStyle,
     pub icon_tint: u8,
     pub accent: u8,
@@ -462,6 +464,8 @@ impl Default for Settings {
             dock_plates: true,
             above_fullscreen: false,
             clipboard_history: true,
+            clipboard_save_pins: false,
+            clipboard_images: false,
             icon_style: IconStyle::Default,
             icon_tint: 0,
             accent: 0,
@@ -683,6 +687,16 @@ impl Settings {
                         s.clipboard_history = b;
                     }
                 }
+                "clipboard_save_pins" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.clipboard_save_pins = b;
+                    }
+                }
+                "clipboard_images" => {
+                    if let Some(b) = parse_bool(v) {
+                        s.clipboard_images = b;
+                    }
+                }
                 "above_fullscreen" => {
                     if let Some(b) = parse_bool(v) {
                         s.above_fullscreen = b;
@@ -831,7 +845,7 @@ impl Settings {
 
     pub fn serialize(&self) -> String {
         format!(
-            "# ARCHYT settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nmenubar_behavior={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nabove_fullscreen={}\nclipboard_history={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nkey_osd={}\nmonitor_scope={}\nselected_monitor={}\ndock_monitor_mode={}\n",
+            "# ARCHYT settings\ntakeover={}\ndock={}\nnotch={}\nblur={}\nstyle={}\ntransparency={}\ntheme={}\nlang={}\ndock_material={}\ndock_round={}\nnotch_material={}\nnotch_round={}\nautostart={}\ndock_size={}\ndock_gap={}\ndock_zoom={}\ndock_margin={}\nanim={}\nrefraction={}\ndock_enabled={}\nnotch_enabled={}\nnotch_hover_open={}\nwin_shadow={}\nmenubar={}\nmenubar_behavior={}\nclock_24h={}\nmenubar_glass={}\nhot_tl={}\nhot_tr={}\nhot_bl={}\nhot_br={}\nstage={}\nswitcher={}\nstage_right={}\nstage_size={}\nstage_gap={}\nstage_count={}\nstage_speed={}\nstage_desktop_click={}\nstage_media={}\nstage_icons={}\nstage_titles={}\nhide_desktop_icons={}\nmenubar_style={}\ndock_plates={}\nabove_fullscreen={}\nclipboard_history={}\nclipboard_save_pins={}\nclipboard_images={}\nicon_style={}\nicon_tint={}\naccent={}\nmac_shortcuts={}\ndownloads_stack={}\nrecent_apps={}\nicon_pack={}\nmenubar_material={}\nicon_variant={}\nmin_effect={}\nnotch_idle={}\ngreet_name={}\ngreet_text={}\nlyrics_compact={}\nlyrics_online={}\nnotch_downloads={}\nnotch_send={}\nui_scale={}\nnotch_island={}\nwidget_style={}\nbattery_pct={}\nkey_osd={}\nmonitor_scope={}\nselected_monitor={}\ndock_monitor_mode={}\n",
             self.takeover,
             self.dock.key(),
             self.notch.key(),
@@ -879,6 +893,8 @@ impl Settings {
             self.dock_plates,
             self.above_fullscreen,
             self.clipboard_history,
+            self.clipboard_save_pins,
+            self.clipboard_images,
             self.icon_style.key(),
             self.icon_tint,
             self.accent,
@@ -1084,6 +1100,8 @@ menubar_style=glass
             transparency: 90,
             theme: Theme::Light,
             lang: Lang::En,
+            clipboard_save_pins: true,
+            clipboard_images: true,
             dock_material: Material::Black,
             dock_round: 80,
             notch_material: Material::Glass,

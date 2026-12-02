@@ -228,11 +228,11 @@ Bila ada app yang sedang memakai **mikrofon** (titik oranye) atau **kamera** (ti
 | `Ctrl+1` | **Apps** | Seksi **Saran** (app di Deck) lalu per kategori, masing-masing satu baris dengan **Lihat Semua**; ketik untuk mencari (lihat bagian 7) |
 | `Ctrl+2` | **Berkas Saya** | Tanpa kata kunci: **Terbaru** (berkas yang baru Anda buka di Windows, dengan thumbnail). Chip **Gambar, Video, Dokumen, Musik** menyaring jenisnya. Dengan kata kunci: mencari nama berkas dan folder di Desktop, Dokumen, Unduhan, Gambar, Video, Musik, dan OneDrive (sampai 5 tingkat, hasil teratas 20). Bukan pencarian seluruh disk |
 | `Ctrl+3` | **Aksi** | Perintah cepat: Buat Catatan, Mulai Timer, Kirim Email, Ambil Tangkapan Layar, Kunci Layar, Tampilkan Desktop, Ganti Mode Gelap, Scene, Overview, Kalkulator, Task Manager, Pengaturan, Hapus Riwayat Papan Klip |
-| `Ctrl+4` | **Papan Klip** | Teks yang Anda salin dalam 8 jam terakhir ("teks · Disalin 15.20"). `Enter` atau tombol salin bulat menyalinnya kembali; tombol **⋯** → Hapus Riwayat |
+| `Ctrl+4` | **Papan Klip** | Cari teks yang disalin; hasil pin tampil lebih dulu. Tombol pin menyimpan item sampai dilepas atau riwayat dihapus. `Enter` atau tombol salin menyalin teks kembali. Pratinjau gambar opsional tampil di mode ini. |
 
 **Quick keys untuk Aksi:** tiap aksi bisa dijalankan dengan huruf singkat. Di mode Aksi, ketik `nn` lalu `Enter` untuk Buat Catatan. Pilih sebuah aksi lalu tekan `Tab` untuk mengisi atau mengganti quick key-nya (sampai 6 huruf/angka), `Enter` menyimpan, `Esc` membatalkan. Tersimpan di `actions.txt` pada folder konfigurasi.
 
-**Riwayat Papan Klip** bisa dimatikan di Pengaturan → Umum → **Riwayat Papan Klip di Quick Search**. Riwayat hanya disimpan di memori (hilang saat ARCHYT ditutup), tidak pernah ditulis ke disk atau dikirim ke mana pun. Isi yang ditandai pengelola kata sandi diabaikan. Hanya teks.
+**Riwayat Papan Klip** dapat dimatikan di Pengaturan → Umum → **Riwayat Papan Klip di Quick Search**. Teks biasa yang tidak dipin kedaluwarsa setelah 8 jam; pin bertahan sampai dilepas atau riwayat dihapus. Secara bawaan semuanya berada di memori dan hilang saat ARCHYT ditutup. Opsi **Simpan pin clipboard ke disk** menyimpan teks pin sebagai teks biasa di PC; opsi ini mati secara bawaan dan meminta konfirmasi saat diaktifkan. Mematikan opsi atau menghapus riwayat menghapus file pin tersimpan. Isi yang ditandai pengelola kata sandi diabaikan. Gambar hanya disimpan bila **Simpan gambar clipboard sementara** diaktifkan; batasnya 10 pratinjau kecil dalam memori, tidak pernah ditulis ke disk, dan hilang saat ARCHYT ditutup.
 
 ## 7. Apps
 

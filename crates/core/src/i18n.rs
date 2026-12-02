@@ -22,6 +22,14 @@ impl Lang {
 }
 
 const EN: &[(&str, &str)] = &[
+    ("Disematkan", "Pinned"),
+    ("Gambar clipboard", "Clipboard image"),
+    ("Simpan gambar clipboard sementara", "Temporarily keep clipboard images"),
+    ("Simpan pin clipboard ke disk", "Save clipboard pins to disk"),
+    ("Peringatan: pin teks disimpan sebagai teks biasa di folder data ARCHYT. Default mati.", "Warning: pinned text is stored as plain text in ARCHYT's data folder. Off by default."),
+    ("Gambar hanya tersimpan di memori dan dihapus saat ARCHYT ditutup.", "Images stay in memory and are removed when ARCHYT exits."),
+    ("Pin clipboard teks akan disimpan tanpa enkripsi di folder data ARCHYT. Hanya lanjutkan jika perangkat ini aman. Aktifkan penyimpanan pin?", "Clipboard text pins will be stored unencrypted in ARCHYT's data folder. Continue only if this device is secure. Enable pin storage?"),
+    ("Pin tersimpan tidak dapat dihapus. Penyimpanan tetap aktif agar statusnya jelas; hapus clipboard-pins.txt secara manual setelah ARCHYT ditutup.", "Saved pins could not be deleted. Storage remains enabled; close ARCHYT, then remove clipboard-pins.txt manually."),
     ("Buka URL", "Open URL"),
     ("Susun Jendela ke Kiri", "Snap Window Left"),
     ("Susun Jendela ke Kanan", "Snap Window Right"),

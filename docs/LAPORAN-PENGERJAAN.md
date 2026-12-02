@@ -179,3 +179,15 @@ Artefak yang dihasilkan di `dist/`:
 - `ARCHYT-0.4.1-win-x64.zip` — 2.329.095 byte; berisi `archyt.exe`, `archyt-guard.exe`, `LICENSE.md`, dan font Inter beserta lisensinya.
 
 Versi tetap 0.4.1. Source tidak diubah oleh proses build; laporan ini mencatat hasilnya. Installer berhasil dikompilasi, tetapi belum dijalankan untuk menguji alur instalasi Windows.
+
+## Langkah 3 - Manajer clipboard
+
+**Status: Implementasi selesai; uji interaksi Windows masih diperlukan.** Riwayat teks mendukung pin yang melewati retensi 8 jam, pencarian Unicode tanpa membedakan kapitalisasi, dan urutan pin lebih dahulu. Memori dibatasi 100 teks. Penyimpanan pin ke file teks biasa adalah opt-in terpisah, mati secara bawaan, dan meminta konfirmasi; menonaktifkannya atau menghapus riwayat menghapus file pin. Isi clipboard yang ditandai sensitif oleh Windows tetap diabaikan.
+
+Pratinjau gambar juga opt-in dan mati secara bawaan. DIB hanya dibaca setelah pemeriksaan privasi, dibatasi 4 MiB per sumber, dikecilkan menjadi maksimal 128×128, dan hanya bitmap pratinjau yang tinggal di memori. Maksimum 10 pratinjau; payload pikselnya paling banyak 655.360 byte (di luar overhead alokasi). Gambar tidak ditulis ke disk dan hilang saat proses keluar.
+
+Perubahan utama berada di `crates/core/src/clipboard.rs`, `crates/platform/src/clipboard.rs`, `crates/core/src/settings.rs`, `crates/app/src/settings_win.rs`, `crates/app/src/spotlight.rs`, serta terjemahan dan panduan. Pengelola clipboard hanya menangkap teks bila riwayat clipboard utama aktif; gambar memerlukan sakelar gambar tambahan.
+
+**Verifikasi otomatis:** `cargo check --workspace`, `cargo test --workspace` (core 216 lulus, 1 diabaikan; platform 20 lulus, 1 diabaikan), dan `cargo build --release` lulus. `cargo clippy --workspace` gagal pada tiga error `approx_constant` di `crates/core/src/symbols.rs` dan `crates/core/src/trash.rs`, semuanya di luar file perubahan. Tidak ada warning Clippy pada file fitur clipboard yang diubah.
+
+**Perlu uji manual:** salin teks multibaris dan gambar, cari teks beraksen, pin item lalu tutup/buka ARCHYT saat opsi simpan pin aktif, nonaktifkan opsi dan pastikan file pin terhapus, uji batas dan pembersihan pratinjau, serta pastikan isi dari password manager tetap tidak muncul.

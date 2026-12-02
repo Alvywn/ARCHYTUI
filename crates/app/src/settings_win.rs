@@ -139,6 +139,8 @@ enum Action {
     DownloadsStack,
     AboveFull,
     ClipHistory,
+    ClipSavePins,
+    ClipImages,
     MacKeys,
     KeyOsd,
     Accent(u8),
@@ -1969,11 +1971,29 @@ impl Win {
             }
             _ => vec![(
                 None,
-                vec![RowDef::Toggle(
-                    prefs::tr("Riwayat Papan Klip di Quick Search"),
-                    s.clipboard_history,
-                    Action::ClipHistory,
-                )],
+                vec![
+                    RowDef::Toggle(
+                        prefs::tr("Riwayat Papan Klip di Quick Search"),
+                        s.clipboard_history,
+                        Action::ClipHistory,
+                    ),
+                    RowDef::Toggle(
+                        prefs::tr("Simpan gambar clipboard sementara"),
+                        s.clipboard_images,
+                        Action::ClipImages,
+                    ),
+                    RowDef::Toggle(
+                        prefs::tr("Simpan pin clipboard ke disk"),
+                        s.clipboard_save_pins,
+                        Action::ClipSavePins,
+                    ),
+                    RowDef::Note(
+                        prefs::tr("Peringatan: pin teks disimpan sebagai teks biasa di folder data ARCHYT. Default mati.").to_string(),
+                    ),
+                    RowDef::Note(
+                        prefs::tr("Gambar hanya tersimpan di memori dan dihapus saat ARCHYT ditutup.").to_string(),
+                    ),
+                ],
             )],
         }
     }
@@ -2957,6 +2977,33 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::IconTint(i)) => prefs::update(|s| s.icon_tint = i),
                 Some(Action::ClipHistory) => {
                     prefs::update(|s| s.clipboard_history = !s.clipboard_history)
+                }
+                Some(Action::ClipImages) => {
+                    let enabled = !prefs::get().clipboard_images;
+                    prefs::update(|s| s.clipboard_images = enabled);
+                    nacre_platform::clipboard::set_images_enabled(enabled);
+                }
+                Some(Action::ClipSavePins) => {
+                    let enabled = !prefs::get().clipboard_save_pins;
+                    if enabled {
+                        let body = HSTRING::from(prefs::tr("Pin clipboard teks akan disimpan tanpa enkripsi di folder data ARCHYT. Hanya lanjutkan jika perangkat ini aman. Aktifkan penyimpanan pin?"));
+                        // SAFETY: body owns the UTF-16 buffer during the call and hwnd is the live Settings window.
+                        let yes = unsafe {
+                            MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("ARCHYT"), MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2) == IDYES
+                        };
+                        if !yes { return LRESULT(0); }
+                        if let Err(e) = nacre_platform::clipboard::save_pins(&crate::paths::config_dir().join("clipboard-pins.txt")) {
+                            nacre_platform::log::line("clipboard", &format!("gagal menyimpan pin: {e}"));
+                            return LRESULT(0);
+                        }
+                    } else if let Err(e) = nacre_platform::clipboard::forget_saved_pins(&crate::paths::config_dir().join("clipboard-pins.txt")) {
+                        nacre_platform::log::line("clipboard", &format!("gagal menghapus pin tersimpan: {e}"));
+                        let body = HSTRING::from(prefs::tr("Pin tersimpan tidak dapat dihapus. Penyimpanan tetap aktif agar statusnya jelas; hapus clipboard-pins.txt secara manual setelah ARCHYT ditutup."));
+                        // SAFETY: body owns its UTF-16 buffer during the call and hwnd is the live Settings window.
+                        unsafe { let _ = MessageBoxW(Some(hwnd), PCWSTR(body.as_ptr()), w!("ARCHYT"), MB_OK | MB_ICONERROR); }
+                        return LRESULT(0);
+                    }
+                    prefs::update(|s| s.clipboard_save_pins = enabled);
                 }
                 Some(Action::AboveFull) => {
                     prefs::update(|s| s.above_fullscreen = !s.above_fullscreen)
