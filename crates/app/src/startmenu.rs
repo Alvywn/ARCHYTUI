@@ -397,6 +397,16 @@ fn on_char_input(ch: char) {
     });
 }
 
+fn delete_prev_word(query: &mut String) {
+    let trimmed = query.trim_end().to_string();
+    if let Some(pos) = trimmed.rfind(char::is_whitespace) {
+        let ch_len = trimmed[pos..].chars().next().map_or(0, char::len_utf8);
+        query.truncate(pos + ch_len);
+    } else {
+        query.clear();
+    }
+}
+
 fn on_key_down(vk: u16, ctrl: bool) {
     if vk == VK_ESCAPE.0 {
         let cleared = with(|s| {
@@ -422,12 +432,7 @@ fn on_key_down(vk: u16, ctrl: bool) {
                 return;
             }
             if ctrl {
-                let trimmed = s.query.trim_end().to_string();
-                if let Some(pos) = trimmed.rfind(char::is_whitespace) {
-                    s.query.truncate(pos + 1);
-                } else {
-                    s.query.clear();
-                }
+                delete_prev_word(&mut s.query);
             } else {
                 s.query.pop();
             }
@@ -983,5 +988,25 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::delete_prev_word;
+
+    #[test]
+    fn delete_prev_word_handles_multibyte_whitespace() {
+        let mut nbsp = String::from("hello\u{00A0}world");
+        delete_prev_word(&mut nbsp);
+        assert_eq!(nbsp, "hello\u{00A0}");
+
+        let mut ideographic = String::from("foo\u{3000}bar");
+        delete_prev_word(&mut ideographic);
+        assert_eq!(ideographic, "foo\u{3000}");
+
+        let mut single = String::from("onlyword");
+        delete_prev_word(&mut single);
+        assert_eq!(single, "");
     }
 }

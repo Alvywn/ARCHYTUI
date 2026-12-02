@@ -58,7 +58,7 @@ fn stable_segment(seg: &str) -> String {
 
 pub fn package_family(path: &str) -> Option<String> {
     let p = path.replace('/', "\\");
-    let lower = p.to_lowercase();
+    let lower = p.to_ascii_lowercase();
     let at = lower.find("\\windowsapps\\")? + "\\windowsapps\\".len();
     let seg = p[at..].split('\\').next()?;
     let (name, _, publisher) = package_parts(seg)?;
@@ -175,6 +175,11 @@ mod tests {
         assert_eq!(items[0].path, new);
         assert_eq!(package_family(old).as_deref(), Some("Claude_pzs8sxrjxfjjc"));
         assert_eq!(package_family("C:\\Windows\\notepad.exe"), None);
+        // Turkish capital dotted I ('İ', U+0130) expands byte length under Unicode to_lowercase()
+        assert_eq!(
+            package_family("C:\\İstanb\\WindowsApps\\Claude_5.11492.2.0_x64__pzs8sxrjxfjjc\\app\\claude.exe").as_deref(),
+            Some("Claude_pzs8sxrjxfjjc")
+        );
     }
 
     #[test]
