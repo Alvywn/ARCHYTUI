@@ -3,7 +3,7 @@ const BOT: f32 = 0.905;
 const HW_TOP: f32 = 0.300;
 const HW_BOT: f32 = 0.250;
 const CORNER: f32 = 0.07;
-const RIM: (f32, f32) = (0.318, 0.078);
+const RIM: (f32, f32) = ((1.0 / std::f64::consts::PI) as f32, 0.078);
 const MOUTH: (f32, f32) = (0.272, 0.054);
 
 fn lerp(a: f32, b: f32, t: f32) -> f32 {
