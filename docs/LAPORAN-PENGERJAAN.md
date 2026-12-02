@@ -135,3 +135,18 @@ File: `crates/core/src/widgets.rs`, `crates/app/src/widgets.rs`, `crates/app/src
 - Checklist umum langkah sebelumnya: pemulihan jendela terparkir, Safe Mode, dan kontrol sistem yang membuka Settings.
 
 Versi aplikasi tetap 0.4.x.
+
+
+## Kenyamanan harian - Langkah 1: World Clock dengan DST
+
+**Status: Selesai.** Studi kelayakan dicatat di [`WORLD-CLOCK-FEASIBILITY.md`](WORLD-CLOCK-FEASIBILITY.md). Dipilih `Windows.Globalization.Calendar`: dokumentasi Microsoft menyatakan ID zona waktu IANA diterima langsung, dan API ini mengembalikan komponen kalender serta status DST. Ini menghindari mapping IANA-ke-Windows dan tidak menambah dependensi crate atau sumber jaringan.
+
+Katalog zona di `nacre-core` memakai ID IANA, label dua bahasa, urutan terlokalisasi, pemetaan nama lama, aritmetika UTC, dan format offset `+HH:MM`. Zona lama yang terlihat di widget tetap dipertahankan: Jakarta, Singapura, Tokyo, dan Dubai. Format posisi di `widgets.txt` tidak berubah. Windows Calendar disimpan per ID pada thread pemanggil, sehingga hands memakai data DST zona aktual tanpa aktivasi ulang setiap detik.
+
+File diubah: `crates/core/src/widgets.rs`, `crates/core/src/i18n.rs`, `crates/platform/src/time.rs`, `crates/platform/src/timezone.rs`, `crates/platform/src/lib.rs`, `crates/platform/Cargo.toml`, `crates/app/src/widgets.rs`, `README.md`, `docs/PANDUAN.md`, dan `docs/WORLD-CLOCK-FEASIBILITY.md`.
+
+Commit: `1377083 feat(widgets): use IANA time zones for world clock`.
+
+**Verifikasi otomatis:** `cargo check --workspace` lulus; `cargo test --workspace` lulus (app 10, core 209, platform 19; core 1 dan platform 1 diabaikan); `cargo build --release` lulus; `cargo clippy -p nacre-core -p nacre-platform -p nacre-app --all-targets -- -A clippy::approx_constant` selesai. Ada warning lama di workspace, core, dan app; tidak ada warning yang berasal dari kode baru zona waktu. Unit test platform memakai tanggal UTC tetap dan API Calendar Windows untuk transisi London 2026-03-29 00:59/01:00 UTC, New York 2026-03-08 06:59/07:00 UTC, Jakarta, Kolkata (+05:30), dan Kathmandu (+05:45). Tes core juga memeriksa kalender UTC, sorting/label, offset pecahan, serta pemetaan nama lama.
+
+**Perlu uji manual:** tampilkan widget World Clock dan pastikan label/jam terbaca; bandingkan satu zona DST dengan jam Windows di sekitar perubahan DST aktual. Unit test memverifikasi konversi API pada timestamp tetap, tetapi tampilan aplikasi belum diklik manual. Aturan zona yang tersedia mengikuti database Windows yang terpasang.
