@@ -124,6 +124,44 @@ pub fn memory_info() -> Option<(u8, u64, u64)> {
     Some((m.dwMemoryLoad.min(100) as u8, used_mb, total_mb))
 }
 
+pub fn network_totals() -> Option<(u64, u64)> {
+    use windows::Win32::Foundation::WIN32_ERROR;
+    use windows::Win32::NetworkManagement::IpHelper::{
+        FreeMibTable, GetIfTable2, MIB_IF_TABLE2,
+    };
+    use windows::Win32::NetworkManagement::Ndis::IfOperStatusUp;
+    use std::ptr::null_mut;
+
+    struct TableGuard(*mut MIB_IF_TABLE2);
+    impl Drop for TableGuard {
+        fn drop(&mut self) {
+            if !self.0.is_null() {
+                // SAFETY: GetIfTable2 allocated this table and FreeMibTable owns its release.
+                unsafe { FreeMibTable(self.0.cast()) };
+            }
+        }
+    }
+
+    let mut raw = null_mut();
+    // SAFETY: raw is a valid writable output pointer; the returned allocation is guarded below.
+    let status = unsafe { GetIfTable2(&mut raw) };
+    let table = TableGuard(raw);
+    if status != WIN32_ERROR(0) || raw.is_null() {
+        return None;
+    }
+    // SAFETY: MIB_IF_TABLE2 contains NumEntries contiguous rows after its one-element tail field.
+    let rows = unsafe {
+        std::slice::from_raw_parts((*table.0).Table.as_ptr(), (*table.0).NumEntries as usize)
+    };
+    let mut received = 0u64;
+    let mut sent = 0u64;
+    for row in rows.iter().filter(|row| row.OperStatus == IfOperStatusUp) {
+        received = received.saturating_add(row.InOctets);
+        sent = sent.saturating_add(row.OutOctets);
+    }
+    Some((received, sent))
+}
+
 pub fn memreduct_exe() -> Option<String> {
     let mut candidates = vec![
         String::from(r"C:\Program Files\RAM Reduct\ramreduct.exe"),

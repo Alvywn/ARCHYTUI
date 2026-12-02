@@ -639,10 +639,15 @@ const SETTINGS_KEYS: &[&str] = &[
     "update_last_check",
     "update_skip_version",
     "update_last_status",
+    "weather_enabled",
+    "weather_latitude",
+    "weather_longitude",
+    "weather_fahrenheit",
 ];
 
 fn protected_setting(key: &str) -> bool {
     key.starts_with("update_")
+        || key.starts_with("weather_")
         || matches!(
             key,
             "lyrics_online"
@@ -955,12 +960,21 @@ mod tests {
     fn bundle_round_trip_merges_settings_and_keeps_local_privacy_values() {
         let mut source = Settings::parse("theme=dark\ndock_size=64\nupdate_check=true\nlyrics_online=false\nclipboard_history=false\nselected_monitor=DISPLAY#2\n");
         source.update_check = true;
+        source.weather_enabled = true;
+        source.weather_latitude = crate::settings::ShortText::new("-6.2");
+        source.weather_longitude = crate::settings::ShortText::new("106.8");
+        source.weather_fahrenheit = true;
         let bytes = encode_settings_bundle(&source, files()).unwrap();
         let parsed = parse_bundle(&bytes).unwrap();
+        assert!(!String::from_utf8_lossy(&bytes).contains("weather_"));
         let local = Settings {
             update_check: false,
             lyrics_online: true,
             clipboard_history: true,
+            weather_enabled: true,
+            weather_latitude: crate::settings::ShortText::new("-7.0"),
+            weather_longitude: crate::settings::ShortText::new("110.0"),
+            weather_fahrenheit: false,
             ..Settings::default()
         };
         let plan = plan_settings_import(&parsed, &local).unwrap();
@@ -970,6 +984,10 @@ mod tests {
         assert_eq!(plan.settings.lyrics_online, local.lyrics_online);
         assert_eq!(plan.settings.clipboard_history, local.clipboard_history);
         assert_eq!(plan.settings.selected_monitor, local.selected_monitor);
+        assert!(plan.settings.weather_enabled);
+        assert_eq!(plan.settings.weather_latitude, local.weather_latitude);
+        assert_eq!(plan.settings.weather_longitude, local.weather_longitude);
+        assert!(!plan.settings.weather_fahrenheit);
         assert_eq!(plan.changed_settings, 2);
         assert_eq!(plan.program_paths, 1);
         assert_eq!(plan.files["actions.txt"], "note=nn");

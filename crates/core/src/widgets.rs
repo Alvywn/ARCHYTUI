@@ -9,6 +9,10 @@ pub enum Kind {
     System,
     MemReduct,
     Photos,
+    Network,
+    Notes,
+    Events,
+    Weather,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -18,15 +22,19 @@ pub enum Category {
     Battery,
     System,
     Photos,
+    Notes,
+    Weather,
 }
 
 impl Category {
-    pub const ALL: [Category; 5] = [
+    pub const ALL: [Category; 7] = [
         Category::Clock,
         Category::Calendar,
         Category::Battery,
         Category::System,
         Category::Photos,
+        Category::Notes,
+        Category::Weather,
     ];
 
     pub fn title(self) -> &'static str {
@@ -36,12 +44,14 @@ impl Category {
             Category::Battery => "Baterai",
             Category::System => "Sistem",
             Category::Photos => "Foto",
+            Category::Notes => "Catatan",
+            Category::Weather => "Cuaca",
         }
     }
 }
 
 impl Kind {
-    pub const ALL: [Kind; 9] = [
+    pub const ALL: [Kind; 13] = [
         Kind::Clock,
         Kind::WorldClock,
         Kind::Digital,
@@ -51,6 +61,10 @@ impl Kind {
         Kind::System,
         Kind::MemReduct,
         Kind::Photos,
+        Kind::Network,
+        Kind::Notes,
+        Kind::Events,
+        Kind::Weather,
     ];
 
     pub fn key(self) -> &'static str {
@@ -64,6 +78,10 @@ impl Kind {
             Kind::System => "system",
             Kind::MemReduct => "memreduct",
             Kind::Photos => "photos",
+            Kind::Network => "network",
+            Kind::Notes => "notes",
+            Kind::Events => "events",
+            Kind::Weather => "weather",
         }
     }
 
@@ -73,7 +91,8 @@ impl Kind {
 
     pub fn cells(self) -> (u32, u32) {
         match self {
-            Kind::WorldClock | Kind::Photos => (2, 1),
+            Kind::WorldClock | Kind::Photos | Kind::Network | Kind::Events => (2, 1),
+            Kind::Notes => (2, 2),
             _ => (1, 1),
         }
     }
@@ -83,8 +102,11 @@ impl Kind {
             Kind::Clock | Kind::WorldClock | Kind::Digital => Category::Clock,
             Kind::Calendar | Kind::Month => Category::Calendar,
             Kind::Battery => Category::Battery,
-            Kind::System | Kind::MemReduct => Category::System,
+            Kind::System | Kind::MemReduct | Kind::Network => Category::System,
             Kind::Photos => Category::Photos,
+            Kind::Notes => Category::Notes,
+            Kind::Events => Category::Calendar,
+            Kind::Weather => Category::Weather,
         }
     }
 
@@ -99,6 +121,10 @@ impl Kind {
             Kind::System => "Monitor Sistem",
             Kind::MemReduct => "Mem Reduct",
             Kind::Photos => "Foto",
+            Kind::Network => "Jaringan",
+            Kind::Notes => "Catatan Tempel",
+            Kind::Events => "Acara Lokal",
+            Kind::Weather => "Cuaca",
         }
     }
 
@@ -113,18 +139,22 @@ impl Kind {
             Kind::System => "Lihat pemakaian CPU dan memori.",
             Kind::MemReduct => "Pantau dan bersihkan RAM dengan sekali klik.",
             Kind::Photos => "Tampilkan foto dari folder secara bergantian.",
+            Kind::Network => "Kecepatan unduh dan unggah antarmuka jaringan.",
+            Kind::Notes => "Catatan teks lokal yang dapat diedit.",
+            Kind::Events => "Tanggal acara lokal tanpa sinkronisasi.",
+            Kind::Weather => "Cuaca lokal berdasarkan koordinat manual.",
         }
     }
 
     pub fn dark_card(self) -> bool {
         matches!(
             self,
-            Kind::Clock | Kind::WorldClock | Kind::System | Kind::MemReduct
+            Kind::Clock | Kind::WorldClock | Kind::System | Kind::MemReduct | Kind::Network
         )
     }
 
     pub fn frosted_card(self) -> bool {
-        matches!(self, Kind::Battery)
+        matches!(self, Kind::Battery | Kind::Weather)
     }
 }
 

@@ -302,6 +302,7 @@ Jendela Pengaturan ARCHYT bergaya panel pengaturan modern: sidebar berikon warna
 | **Scene** | Semua pengaturan Scene |
 | **Screen Corners** | Aksi untuk empat screen corner |
 | **Quick Search** | Riwayat Papan Klip |
+| **Widget** | Gaya material, galeri widget, opt-in cuaca, koordinat manual dan satuan suhu |
 | **Pemulihan** | Ekspor/impor setelan, pulihkan jendela/taskbar/ikon desktop, reset layout dengan backup, dan diagnosis log |
 
 Perubahan setelan langsung berlaku; perubahan layout dari impor perlu restart ARCHYT. Di **Pengaturan → Pemulihan**, pilih **Ekspor setelan…** untuk membuat satu file `.archyt`, atau **Impor setelan…** untuk memvalidasi dan meninjau file sebelum diterapkan. Impor membuat file `*.bak` sebelum mengganti file yang ada, mempertahankan pilihan privasi/jaringan di perangkat ini, dan meminta konfirmasi tambahan bila bundle berisi path program untuk Rail. File bundle dibatasi 8 MiB; path program tidak dieksekusi saat impor.
@@ -309,6 +310,10 @@ Perubahan setelan langsung berlaku; perubahan layout dari impor perlu restart AR
 Di **Pengaturan → Tampilan → Tema dan paket ikon**, Anda dapat mengekspor atau mengimpor tema dan paket ikon `.archyt`, lalu memilih **Kembali ke tema bawaan**. Tema hanya memuat warna aksen bawaan, mode terang/gelap, material, blur, transparansi, radius, refraksi, pelat/gaya ikon, dan gaya widget. Skala UI, monitor, toggle fitur, persetujuan jaringan, font, dan path berkas tetap lokal. Impor tema menampilkan jumlah nilai yang berubah dan meminta konfirmasi; sebelum reset, ARCHYT juga meminta konfirmasi. Tema yang diimpor disimpan lokal di `%APPDATA%\ARCHYT\themes`.
 
 Paket ikon hanya menerima PNG untuk alias ARCHYT yang dikenal; setiap file maksimal 256 KiB, sumber maksimal 512×512, dan seluruh bundle tetap dibatasi 8 MiB. Pratinjau impor menampilkan nama serta dimensi ikon. WIC harus berhasil mendekode seluruh gambar sebelum konfirmasi. Saat diterapkan, folder paket sebelumnya dipertahankan sebagai backup `*.bak`. Pengaturan **Paket ikon** tetap menentukan apakah paket aktif; impor tidak mengubah status toggle. Untuk membuat paket sendiri, letakkan PNG bernama sesuai alias di `%APPDATA%\ARCHYT\iconpack`, lalu pilih **Ekspor paket ikon…**. Tidak ada font, kode, URL, atau path eksternal di bundle.
+
+Widget tambahan tersedia di galeri. **Jaringan** menampilkan counter interface aktif dan sparkline hanya saat window widget terlihat. **Catatan Tempel** membuka editor multiline dan menyimpan teks biasa tanpa enkripsi di `%APPDATA%\ARCHYT\notes.txt` (maksimum 64 KiB). **Kalender** menandai tanggal yang memiliki acara; **Acara Lokal** dan menu kalender membuka editor untuk baris `YYYY-MM-DD|Judul` di `%APPDATA%\ARCHYT\events.txt`. Acara tidak berulang dan tidak disinkronkan.
+
+Widget **Cuaca** mati secara default. Di halaman **Widget**, aktifkan **Izinkan widget cuaca online**, isi latitude/longitude manual, lalu pilih Celsius/Fahrenheit. Satu permintaan HTTPS ke Open-Meteo terjadi hanya saat widget cuaca terlihat; permintaan mencakup koordinat, satuan suhu, dan parameter forecast. Tidak ada GPS atau pencarian nama kota. Hasil disimpan di memori selama 30 menit. Layanan gratis Open-Meteo hanya untuk penggunaan nonkomersial dan data memerlukan atribusi CC BY 4.0; widget menampilkan atribusi tersebut.
 
 Berkas konfigurasi ada di folder `%APPDATA%\ARCHYT`:
 
@@ -353,6 +358,8 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
   `%APPDATA%\ARCHYT\lyrics\cache`. Aktif bawaan; matikan di Pengaturan → Visor → Lirik → "Cari lirik online (LRCLIB)".
   Baris "Cari di web" di Quick Search hanya membuka browser Anda bila Anda memilihnya.
 - **Pembaruan GitHub (opt-in).** Default mati. Setelah memilih Ya, ARCHYT meminta endpoint HTTPS `api.github.com` saat startup paling sering sekali per 24 jam. User-Agent dan permintaan hanya memuat versi ARCHYT; catatan rilis ditampilkan sebagai teks polos. Tombol **Perbarui sekarang** mengunduh setup dan manifest dari `github.com` serta host aset GitHub `release-assets.githubusercontent.com`/`objects.githubusercontent.com`. Setup dijalankan hanya setelah signature manifest dan SHA-256 setup tervalidasi dan Anda mengonfirmasi pemasangan. Pengguna ZIP portable hanya membuka halaman rilis. Safe mode tidak menjalankan pemeriksaan.
+- **Widget cuaca (opt-in terpisah).** Default mati dan request hanya berjalan saat widget terlihat. ARCHYT mengirim latitude/longitude yang Anda ketik dan satuan suhu melalui HTTPS ke `api.open-meteo.com`; penyedia menerima alamat IP normal dari koneksi internet. Tidak ada GPS, nama kota, akun, atau identifier perangkat. Cache berada di memori sekitar 30 menit. Layanan gratis dibatasi penggunaan nonkomersial dan atribusi CC BY 4.0; baca [syarat Open-Meteo](https://open-meteo.com/en/terms).
+- **Catatan dan acara lokal.** `notes.txt` serta `events.txt` tidak dikirim. Catatan merupakan teks biasa tanpa enkripsi.
 - **Data lokal.** Pengaturan, sematan, dan log disimpan di `%APPDATA%\ARCHYT`. Tidak ada data yang dikumpulkan.
 - **Unduhan di Visor.** ARCHYT hanya membaca nama dan ukuran berkas sementara di folder Unduhan, antrean pemasangan Microsoft
   Store milik Windows, dan berkas status Steam (`appmanifest_*.acf`); isi berkas tidak dibuka dan tidak ada yang dikirim.
@@ -406,6 +413,8 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - Rail pada semua monitor belum tersedia; Rail memakai satu window. Monitor terpilih yang tidak lagi tersambung fallback ke monitor utama.
 - Penempatan Deck, Quick Search, HUD, widget, dan Screen Corners sudah memakai monitor target/kursor sesuai keterangannya di atas. Ukuran elemen belum diuji pada konfigurasi DPI campuran.
 - Jam Dunia memakai ID zona waktu IANA dan data zona waktu Windows, sehingga DST serta offset setengah/seperempat jam mengikuti tanggal. Layout widget lama tetap dibaca.
+- Network Monitor menjumlahkan counter semua interface aktif; adapter virtual yang saling bertumpuk dapat membuat total lebih tinggi. Pengukuran lintas adapter/DPI masih mengikuti skala widget global yang ada.
+- Acara lokal tidak berulang, tidak mengimpor ICS, dan tidak membaca Kalender Windows. Catatan disimpan tanpa enkripsi. Cache cuaca hilang saat ARCHYT ditutup; cuaca bergantung pada ketersediaan Open-Meteo dan penggunaan gratisnya hanya nonkomersial.
 - Snap jendela memakai area kerja monitor aktif; layout bernama dan aksi untuk menjalankan program/script belum tersedia. URL hanya bisa dibuka dari Quick Search dengan skema yang diizinkan.
 - Perilaku monitor fisik masih perlu uji manual pada Windows: satu monitor, dua monitor beda DPI, hot-plug, dan sleep/resume.
 - Safe mode tidak memuat Quick Panel, Quick Search, Scene, Widgets, dan overlay opsional lain. Reset layout baru diterapkan setelah ARCHYT dimulai ulang.

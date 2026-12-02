@@ -9,6 +9,8 @@ use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::{GlassParams, Tier};
 use std::cell::RefCell;
 use std::collections::HashMap;
+use std::sync::mpsc::{channel, Receiver, Sender};
+use std::time::{Duration, Instant};
 use std::sync::atomic::{AtomicBool, Ordering};
 use windows::core::w;
 use windows::Foundation::TimeSpan;
@@ -38,6 +40,8 @@ const CMD_PHOTO_DIR: usize = 3;
 const CMD_PHOTO_NEXT: usize = 4;
 const CMD_MEM_CLEAN: usize = 5;
 const CMD_MEM_APP: usize = 6;
+const CMD_NOTES_EDIT: usize = 7;
+const CMD_EVENTS_EDIT: usize = 8;
 const PHOTO_ROTATE_TICKS: u32 = 15;
 const MARGIN: f32 = 26.0;
 const RADIUS: f32 = 32.0;
@@ -118,6 +122,16 @@ struct Mgr {
     photo_idx: usize,
     photo_tick: u32,
     photo_surf: Option<(String, CompositionDrawingSurface, i32, i32)>,
+    net_previous: Option<(u64, u64)>,
+    net_history: Vec<nacre_core::widget_data::NetRate>,
+    notes: String,
+    events: Vec<nacre_core::widget_data::LocalEvent>,
+    weather_tx: Sender<(String, Option<nacre_platform::weather::Snapshot>)>,
+    weather_rx: Receiver<(String, Option<nacre_platform::weather::Snapshot>)>,
+    weather_pending: bool,
+    weather_last_fetch: Option<Instant>,
+    weather_snapshot: Option<nacre_platform::weather::Snapshot>,
+    weather_key: String,
 }
 
 thread_local! {
@@ -130,6 +144,26 @@ fn with<R>(f: impl FnOnce(&mut Mgr) -> R) -> Option<R> {
 
 fn list_file() -> std::path::PathBuf {
     paths::config_dir().join("widgets.txt")
+}
+
+fn local_widget_file(name: &str) -> std::path::PathBuf {
+    paths::config_dir().join(name)
+}
+
+fn load_note() -> String {
+    let path = local_widget_file("notes.txt");
+    if std::fs::metadata(&path).is_ok_and(|m| m.len() <= nacre_core::widget_data::MAX_NOTE_BYTES as u64) {
+        if let Ok(text) = std::fs::read_to_string(path) {
+            if nacre_core::widget_data::validate_note(&text).is_ok() { return text; }
+        }
+    }
+    String::new()
+}
+
+fn load_events() -> Vec<nacre_core::widget_data::LocalEvent> {
+    let path = local_widget_file("events.txt");
+    if !std::fs::metadata(&path).is_ok_and(|m| m.len() <= nacre_core::widget_data::MAX_NOTE_BYTES as u64) { return Vec::new(); }
+    std::fs::read_to_string(path).ok().and_then(|text| nacre_core::widget_data::parse_events(&text).ok()).unwrap_or_default()
 }
 
 fn col(rgb: [u8; 3], a: u8) -> Color {
@@ -217,6 +251,24 @@ fn hhmm(h: u32, m: u32) -> String {
         format!("{h:02}.{m:02}")
     } else {
         format!("{}:{m:02}", if h % 12 == 0 { 12 } else { h % 12 })
+    }
+}
+
+fn format_rate(bytes_s: u64) -> String {
+    if bytes_s >= 1024 * 1024 { format!("{:.1} MB/s", bytes_s as f64 / 1_048_576.0) }
+    else if bytes_s >= 1024 { format!("{:.0} KB/s", bytes_s as f64 / 1024.0) }
+    else { format!("{bytes_s} B/s") }
+}
+
+fn weather_label(code: u16) -> &'static str {
+    match code {
+        0 => "Cerah",
+        1..=3 => "Berawan",
+        45 | 48 => "Berkabut",
+        51..=67 | 80..=82 => "Hujan",
+        71..=77 | 85..=86 => "Salju",
+        95..=99 => "Badai",
+        _ => "Cuaca",
     }
 }
 
@@ -362,6 +414,7 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
         )?;
         let dpi = windows::Win32::UI::HiDpi::GetDpiForSystem().max(96) as f32 / 96.0;
         let (ram, ram_used_mb, ram_total_mb) = sys::memory_info().unwrap_or((0, 0, 0));
+        let (weather_tx, weather_rx) = channel();
         MGR.with(|c| {
             *c.borrow_mut() = Some(Mgr {
                 ctl,
@@ -391,6 +444,16 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
                 photo_idx: 0,
                 photo_tick: 0,
                 photo_surf: None,
+                net_previous: None,
+                net_history: Vec::new(),
+                notes: load_note(),
+                events: load_events(),
+                weather_tx,
+                weather_rx,
+                weather_pending: false,
+                weather_last_fetch: None,
+                weather_snapshot: None,
+                weather_key: String::new(),
             })
         });
         prefs::listen(ctl);
@@ -405,6 +468,16 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
 
 pub fn open_gallery() {
     with(|m| m.open_gallery());
+}
+
+pub fn refresh_local_files() {
+    with(|m| {
+        m.notes = load_note();
+        m.events = load_events();
+        for i in 0..m.list.len() {
+            if matches!(m.list[i].kind, Kind::Notes | Kind::Events | Kind::Month) { m.paint(i); }
+        }
+    });
 }
 
 pub fn monitor_configuration_changed() {
@@ -693,6 +766,10 @@ impl Mgr {
                 self.mem_freed_mb.map(|(m, _)| m)
             ),
             Kind::Photos => self.photos.get(self.photo_idx).cloned().unwrap_or_default(),
+            Kind::Network => self.net_history.last().map(|r| format!("{}-{}", r.download_bytes_s, r.upload_bytes_s)).unwrap_or_default(),
+            Kind::Notes => self.notes.clone(),
+            Kind::Events => format!("{:?}", self.events),
+            Kind::Weather => format!("{:?}-{}", self.weather_snapshot, prefs::get().weather_fahrenheit),
         }
     }
 
@@ -1067,10 +1144,16 @@ impl Mgr {
                     1.0,
                 );
                 let labels = calendar::weekday_labels(!en());
-                let (gx, gy) = (10.0 * d, 30.0 * d);
-                let cw = (w - 2.0 * gx) / 7.0;
+                let (gx, gy) = (22.0 * d, 30.0 * d);
+                let cw = (w - gx - 6.0 * d) / 7.0;
                 let rows = g.rows.max(5) as f32;
                 let ch = (h - gy - 8.0 * d) / (rows + 1.0);
+                for row in 0..g.rows {
+                    let date = calendar::add_days(n.year, n.month, 1, row as i32 * 7 - g.first_col as i32);
+                    if let Some(week) = calendar::iso_week(date.0, date.1, date.2) {
+                        self.text(p, &week.to_string(), 7.5 * d, 500, fg, 8.0 * d, gy + ch * (row as f32 + 1.0), 1, 0.45);
+                    }
+                }
                 for (k, l) in labels.iter().enumerate() {
                     let s: String = l.chars().take(1).collect();
                     self.text(
@@ -1112,6 +1195,10 @@ impl Mgr {
                         1,
                         1.0,
                     );
+                    if self.events.iter().any(|event| event.date_key() == (n.year, n.month, day)) {
+                        let dot = 3.0 * d;
+                        let _ = self.rr(p, (cx - dot / 2.0, cy + ch * 0.30, dot, dot), dot / 2.0, col(ORANGE, 255));
+                    }
                 }
             }
             Kind::Digital => {
@@ -1394,6 +1481,73 @@ impl Mgr {
                     );
                 }
             }
+            Kind::Network => {
+                self.text(p, prefs::tr("Jaringan"), 13.0 * d, 700, fg, 14.0 * d, 12.0 * d, 0, 1.0);
+                let rate = self.net_history.last().copied().unwrap_or_default();
+                self.text(p, &format!("↓ {}", format_rate(rate.download_bytes_s)), 11.0 * d, 600, BLUE, 14.0 * d, 39.0 * d, 0, 1.0);
+                self.text(p, &format!("↑ {}", format_rate(rate.upload_bytes_s)), 11.0 * d, 600, GREEN, 14.0 * d, 59.0 * d, 0, 1.0);
+                let graph = (w - 28.0 * d, 18.0 * d, w - 42.0 * d, 42.0 * d);
+                let max = self.net_history.iter().map(|r| r.download_bytes_s.max(r.upload_bytes_s)).max().unwrap_or(1).max(1) as f32;
+                let count = self.net_history.len().max(2);
+                for (series, color) in [(true, BLUE), (false, GREEN)] {
+                    let values = self.net_history.iter().map(|r| if series { r.download_bytes_s } else { r.upload_bytes_s }).collect::<Vec<_>>();
+                    for pair in values.windows(2).enumerate() {
+                        let (idx, pair) = pair;
+                        let (x1, x2) = (graph.0 + graph.2 * idx as f32 / (count - 1) as f32, graph.0 + graph.2 * (idx + 1) as f32 / (count - 1) as f32);
+                        let y1 = graph.1 + graph.3 * (1.0 - pair[0] as f32 / max);
+                        let y2 = graph.1 + graph.3 * (1.0 - pair[1] as f32 / max);
+                        let width = (x2 - x1).max(1.0 * d);
+                        let height = (y2 - y1).abs().max(1.5 * d);
+                        let y = y1.min(y2);
+                        let _ = self.rr(p, (x1, y, width, height), 1.0 * d, col(color, 200));
+                    }
+                }
+            }
+            Kind::Notes => {
+                self.text(p, prefs::tr("Catatan Tempel"), 13.0 * d, 700, fg, 14.0 * d, 12.0 * d, 0, 1.0);
+                if self.notes.trim().is_empty() {
+                    self.text(p, prefs::tr("Klik untuk menulis catatan"), 11.5 * d, 400, fg, 14.0 * d, 48.0 * d, 0, 0.65);
+                } else {
+                    let preview = self.notes.lines().take(7).map(|line| line.chars().take(29).collect::<String>()).collect::<Vec<_>>();
+                    for (i, shown) in preview.iter().enumerate() {
+                        self.text(p, shown, 10.5 * d, 400, fg, 14.0 * d, (40.0 + i as f32 * 19.0) * d, 0, 0.85);
+                    }
+                }
+                self.text(p, prefs::tr("Tersimpan lokal sebagai teks biasa"), 9.0 * d, 400, fg, 14.0 * d, h - 20.0 * d, 0, 0.55);
+            }
+            Kind::Events => {
+                self.text(p, prefs::tr("Acara Lokal"), 13.0 * d, 700, fg, 14.0 * d, 12.0 * d, 0, 1.0);
+                let now = time::local_now();
+                let mut upcoming = self.events.iter().filter(|e| e.date_key() >= (now.year, now.month, now.day)).cloned().collect::<Vec<_>>();
+                upcoming.sort_by_key(|event| event.date_key());
+                upcoming.truncate(4);
+                if upcoming.is_empty() {
+                    self.text(p, prefs::tr("Belum ada acara"), 11.5 * d, 400, fg, 14.0 * d, 45.0 * d, 0, 0.65);
+                } else {
+                    for (i, event) in upcoming.iter().enumerate() {
+                        let text = format!("{:02}/{:02}  {}", event.day, event.month, event.title.chars().take(23).collect::<String>());
+                        self.text(p, &text, 10.5 * d, 500, fg, 14.0 * d, (39.0 + i as f32 * 23.0) * d, 0, 0.9);
+                    }
+                }
+            }
+            Kind::Weather => {
+                self.text(p, prefs::tr("Cuaca"), 12.0 * d, 700, fg, 12.0 * d, 8.0 * d, 0, 1.0);
+                let settings = prefs::get();
+                if !settings.weather_enabled {
+                    self.text(p, prefs::tr("Aktifkan di Pengaturan"), 10.0 * d, 500, fg, w / 2.0, h / 2.0, 1, 0.7);
+                } else if settings.weather_latitude.is_empty() || settings.weather_longitude.is_empty() {
+                    self.text(p, prefs::tr("Atur koordinat di Pengaturan"), 9.5 * d, 500, fg, w / 2.0, h / 2.0, 1, 0.7);
+                } else if let Some(snapshot) = self.weather_snapshot {
+                    let unit = if settings.weather_fahrenheit { "°F" } else { "°C" };
+                    self.text(p, &format!("{:.0}{unit}", snapshot.temperature), 35.0 * d, 600, fg, w / 2.0, h * 0.48, 1, 1.0);
+                    self.text(p, prefs::tr(weather_label(snapshot.code)), 10.0 * d, 500, fg, w / 2.0, h * 0.73, 1, 0.8);
+                    self.text(p, "Open-Meteo · CC BY 4.0", 7.5 * d, 400, fg, w / 2.0, h - 10.0 * d, 1, 0.55);
+                } else if self.weather_last_fetch.is_some() {
+                    self.text(p, prefs::tr("Prakiraan belum tersedia"), 9.0 * d, 500, fg, w / 2.0, h / 2.0, 1, 0.7);
+                } else {
+                    self.text(p, prefs::tr("Menunggu prakiraan"), 9.0 * d, 500, fg, w / 2.0, h / 2.0, 1, 0.7);
+                }
+            }
         }
         hands
     }
@@ -1629,6 +1783,69 @@ impl Mgr {
                 self.ram = pct;
                 self.ram_used_mb = used;
                 self.ram_total_mb = tot;
+            }
+        }
+        let network_visible = self.list.iter().any(|w| w.kind == Kind::Network && {
+            // SAFETY: the manager owns each popup HWND while it remains in list.
+            unsafe { IsWindowVisible(w.popup.hwnd).as_bool() }
+        });
+        if network_visible {
+            if let Some(current) = sys::network_totals() {
+                if let Some(previous) = self.net_previous {
+                    self.net_history.push(nacre_core::widget_data::NetRate {
+                        download_bytes_s: nacre_core::widget_data::counter_delta(previous.0, current.0, 64),
+                        upload_bytes_s: nacre_core::widget_data::counter_delta(previous.1, current.1, 64),
+                    });
+                    if self.net_history.len() > 36 { self.net_history.remove(0); }
+                }
+                self.net_previous = Some(current);
+            } else {
+                self.net_previous = None;
+            }
+        } else {
+            self.net_previous = None;
+        }
+        while let Ok((key, snapshot)) = self.weather_rx.try_recv() {
+            self.weather_pending = false;
+            if key == self.weather_key {
+                if let Some(value) = snapshot {
+                    self.weather_snapshot = Some(value);
+                } else {
+                    log::line("weather", "Open-Meteo request failed or timed out");
+                }
+                for i in 0..self.list.len() { if self.list[i].kind == Kind::Weather { self.paint(i); } }
+            }
+        }
+        let prefs_now = prefs::get();
+        let weather_key = format!("{}|{}|{}", prefs_now.weather_latitude.as_str(), prefs_now.weather_longitude.as_str(), prefs_now.weather_fahrenheit);
+        if self.weather_key != weather_key {
+            self.weather_key = weather_key;
+            self.weather_snapshot = None;
+            self.weather_last_fetch = None;
+            self.weather_pending = false;
+        }
+        let weather_visible = prefs_now.weather_enabled && self.list.iter().any(|w| w.kind == Kind::Weather && {
+            // SAFETY: the manager owns each popup HWND while it remains in list.
+            unsafe { IsWindowVisible(w.popup.hwnd).as_bool() }
+        });
+        let coordinates = prefs_now.weather_latitude.as_str().parse::<f64>().ok().zip(prefs_now.weather_longitude.as_str().parse::<f64>().ok());
+        if weather_visible && !self.weather_pending && self.weather_last_fetch.is_none_or(|last| last.elapsed() >= Duration::from_secs(30 * 60)) {
+            if let Some((lat, lon)) = coordinates.filter(|(lat, lon)| nacre_core::widget_data::valid_coordinates(*lat, *lon)) {
+                self.weather_pending = true;
+                self.weather_last_fetch = Some(Instant::now());
+                self.weather_snapshot = None;
+                let tx = self.weather_tx.clone();
+                let fahrenheit = prefs_now.weather_fahrenheit;
+                let key = self.weather_key.clone();
+                let started = std::thread::Builder::new().name("archyt-weather".into()).spawn(move || {
+                    // SAFETY: this owned worker initializes COM once and balances successful initialization below.
+                    let com = unsafe { windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_MULTITHREADED).is_ok() };
+                    let result = nacre_platform::weather::fetch(lat, lon, fahrenheit);
+                    let _ = tx.send((key, result));
+                    // SAFETY: the current worker balances the successful CoInitializeEx call above.
+                    if com { unsafe { windows::Win32::System::Com::CoUninitialize() }; }
+                });
+                if started.is_err() { self.weather_pending = false; }
             }
         }
         for i in 0..self.list.len() {
@@ -1963,7 +2180,7 @@ impl Mgr {
             Kind::Calendar | Kind::Month => launch::open("ms-actioncenter:"),
             Kind::Battery => launch::open("ms-settings:batterysaver"),
             Kind::System => launch::run("taskmgr.exe", ""),
-            Kind::MemReduct | Kind::Photos => {}
+            Kind::MemReduct | Kind::Photos | Kind::Network | Kind::Notes | Kind::Events | Kind::Weather => {}
         }
     }
 
@@ -1999,6 +2216,12 @@ impl Mgr {
                     true,
                 ));
             }
+            items.push(MItem::separator());
+        } else if self.list.get(i).is_some_and(|w| w.kind == Kind::Notes) {
+            items.push(MItem::action(CMD_NOTES_EDIT, prefs::tr("Edit catatan…"), true));
+            items.push(MItem::separator());
+        } else if self.list.get(i).is_some_and(|w| matches!(w.kind, Kind::Month | Kind::Events)) {
+            items.push(MItem::action(CMD_EVENTS_EDIT, prefs::tr("Kelola acara lokal…"), true));
             items.push(MItem::separator());
         }
         items.push(MItem::action(
@@ -2187,6 +2410,8 @@ impl Mgr {
                 Category::Battery => ("\u{E83F}", GREEN),
                 Category::System => ("\u{E950}", BLUE),
                 Category::Photos => ("\u{E91B}", [175, 82, 222]),
+                Category::Notes => ("\u{E70B}", ORANGE),
+                Category::Weather => ("\u{E753}", BLUE),
             };
             entries.push((Some(c), c.title(), gl, cc));
         }
@@ -2463,6 +2688,16 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                             launch::open(&exe);
                         }
                     }
+                    CMD_NOTES_EDIT => {
+                        if let Some(widget) = mg.list.get(i) {
+                            crate::widget_editor::open(widget.popup.hwnd, false);
+                        }
+                    }
+                    CMD_EVENTS_EDIT => {
+                        if let Some(widget) = mg.list.get(i) {
+                            crate::widget_editor::open(widget.popup.hwnd, true);
+                        }
+                    }
                     CMD_EDIT => mg.open_gallery(),
                     CMD_REMOVE => mg.remove(i),
                     _ => {}
@@ -2574,6 +2809,10 @@ unsafe extern "system" fn widget_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
                             }
                         } else if w.kind == Kind::MemReduct {
                             m.clean_ram();
+                        } else if w.kind == Kind::Notes {
+                            crate::widget_editor::open(w.popup.hwnd, false);
+                        } else if matches!(w.kind, Kind::Month | Kind::Events) {
+                            crate::widget_editor::open(w.popup.hwnd, true);
                         } else {
                             Mgr::open_app(w.kind);
                         }

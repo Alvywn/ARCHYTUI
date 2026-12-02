@@ -17,6 +17,7 @@ mod launchpad;
 mod menubar;
 mod menulogo;
 mod widgets;
+mod widget_editor;
 mod netmenu;
 mod mission;
 mod motion;

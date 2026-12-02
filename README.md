@@ -64,6 +64,8 @@ It is one small native program: no Electron, no web view, no background services
 - **Clipboard history**: pin and search copied text; image previews are optional and memory-only. Saving pinned text to disk is a separate opt-in, off by default.
 - **Settings bundles**: export and import configuration from *Settings → Recovery* with versioned `.archyt` files, validation, a preview, local privacy preservation, and `*.bak` backups.
 - **Shareable themes and icon packs**: appearance-only themes and PNG icon packs use the same versioned `.archyt` container. Imports are previewed, checked against allowlists, and kept local; theme values exclude device and privacy choices.
+- **Desktop widgets**: add Network Monitor (interface throughput and sparkline), Sticky Notes, Local Events with a week-number calendar, and optional Weather. Notes and events stay local; each widget is enabled by adding it from the gallery and disabled by removing it.
+- **Weather widget**: off by default. It queries Open-Meteo over HTTPS only after opt-in and while visible, using manually entered coordinates, temperature units, and a 30-minute in-memory cache. Weather data requires CC BY 4.0 attribution; the free API is for non-commercial use.
 
 ### 🆕 New in 0.4.1
 
@@ -116,6 +118,7 @@ Every part of ARCHYT is independent. Keep only the pieces you like:
 | Visor | *Settings → Visor → Enable Visor* |
 | Rail | *Settings → Rail → Enable Rail* |
 | Widgets | Right‑click a widget → *Remove Widget* |
+| Weather network access | *Settings → Widgets → Allow online weather widget* (off by default) |
 | Scene | *Settings → Scene*, or the Quick Panel control |
 | Screen Corners | *Settings → Screen Corners* (set each corner to “None”) |
 | Windows taskbar | *Settings → General → Hide the Windows taskbar* (turn off to keep your taskbar) |
@@ -350,18 +353,19 @@ The complete guide in Indonesian is in [`docs/PANDUAN.md`](docs/PANDUAN.md).
 
 ## 🔒 Privacy
 
-**ARCHYT does not collect, store or send any data about you.** There is no telemetry, no analytics, no account and no ads.
-Everything ARCHYT knows stays on your PC, in `%APPDATA%\ARCHYT`.
+**ARCHYT has no telemetry, analytics, account or ads.** Optional network features are off unless separately enabled and are described below. Local settings and widget data stay on your PC in `%APPDATA%\ARCHYT`.
 
 - **Lyrics** are the only internet request made without the separate update opt-in: if a song has no local `.lrc` file, ARCHYT asks
   [LRCLIB](https://lrclib.net) using only the title, artist, album and length. You can turn it off (*Settings → Visor*).
 - **Update checks and downloads** are opt-in (off by default). After consent, ARCHYT makes one HTTPS GET to `api.github.com` at startup, at most once per 24 hours. The request and User-Agent contain only the ARCHYT version; no account or device identifier is sent. Selecting Update now downloads the installer, SHA-256 manifest, and signature from `github.com` and GitHub's release asset hosts `release-assets.githubusercontent.com` or `objects.githubusercontent.com`. The installer is launched only after the manifest signature and installer hash pass verification and the user confirms. Portable ZIP users are sent to the release page.
+- **Weather** is separately opt-in (off by default) and requested only while a Weather widget is visible. One HTTPS request goes to `api.open-meteo.com` with the manually entered latitude/longitude and temperature unit; no city name, GPS reading, account, or device identifier is sent. The normal network connection exposes the device IP to the service. Results are cached in memory for 30 minutes. The free service is limited to non-commercial use and its data is CC BY 4.0; ARCHYT displays attribution in the widget. See [Open-Meteo Terms](https://open-meteo.com/en/terms) and [Forecast API docs](https://open-meteo.com/en/docs).
 - **Send to phone** runs a tiny temporary web server on your **local network only**, under a random link, serving only the files
   you dropped. It stops when you click Done, after 15 idle minutes, or when ARCHYT quits.
 - **Read‑only, on demand**: saved Wi‑Fi network names and signal strength, Bluetooth devices, calendar events, download
-  progress (file names and sizes only), and which apps use the microphone / camera. ARCHYT never reads your location.
+  progress (file names and sizes only), and which apps use the microphone / camera. ARCHYT does not read GPS; only the opt-in Weather widget sends coordinates that you enter manually.
 - **Settings bundles** stay on your PC. Export omits clipboard data, notes, logs, window recovery markers, device-specific monitor selection, and network/privacy consent. Import validates each value, asks before applying, asks again before importing Rail program paths, and keeps the device's network/privacy choices.
 - **Themes and icon packs** stay on your PC under `%APPDATA%\ARCHYT\themes` and `%APPDATA%\ARCHYT\iconpack`. Theme files contain only allowlisted appearance values. Icon pack files contain PNG bytes for known ARCHYT aliases; imports are decoded by WIC and do not accept paths, scripts, or network URLs. No data is sent online.
+- **Sticky Notes and Local Events** stay in `%APPDATA%\ARCHYT\notes.txt` and `events.txt`. Notes are plain text without encryption; local events are simple dated titles without synchronization or recurrence.
 - **Clipboard history** is optional. Unpinned text stays in memory for 8 hours; pins stay until unpinned or cleared. Saving pins as plain text requires a separate opt-in and confirmation, off by default. Optional image previews stay in memory only (up to 10 thumbnails) and are removed when ARCHYT exits. Password-manager clipboard entries remain excluded.
 - A keyboard hook is used **only** to catch `Alt+Tab` while Scene is on. Keystrokes are never logged or sent.
 - Release builds are checked so that they contain no paths or user names from the developer’s PC.
@@ -469,7 +473,7 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 - **Wi‑Fi menu shows only saved networks** — Windows needs *Location* allowed before apps can see nearby networks.
 - **A hotkey does nothing** — another program owns the shortcut (see `archyt.log`).
 
-**Known limitations**: theme sharing covers the curated settings listed in [`THEME-INVENTORY.md`](docs/THEME-INVENTORY.md); fonts and external image paths are not included. Icon packs support only the built-in alias allowlist, PNG files up to 256 KiB each, and bundle-size limits. Saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Automatic update installation requires a signed `SHA256SUMS.txt` release manifest; releases built without `ARCHYT_UPDATE_SIGNING_KEY` only notify and link to the release page. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
+**Known limitations**: theme sharing covers the curated settings listed in [`THEME-INVENTORY.md`](docs/THEME-INVENTORY.md); fonts and external image paths are not included. Icon packs support only the built-in alias allowlist, PNG files up to 256 KiB each, and bundle-size limits. Network Monitor sums active interface counters and may include overlapping virtual adapters. Calendar events have no recurrence or ICS import. Weather depends on Open-Meteo availability, is limited to non-commercial use, and coordinates must be entered manually; the in-memory cache resets when ARCHYT exits. Notes are saved as plain text. Saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Automatic update installation requires a signed `SHA256SUMS.txt` release manifest; releases built without `ARCHYT_UPDATE_SIGNING_KEY` only notify and link to the release page. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
 action); only Bluetooth audio devices connect from the menu;
 *Send to phone* sends folders as stored (uncompressed) ZIP archives, limited to 5,000 files, 4 GB, and 64 levels; changed or missing files are omitted, with up to 200 names in `ARCHYT-INCOMPLETE.txt` and details in `archyt.log`. Empty subfolders are not represented and ZIP64 is not supported. World Clock rules come from the Windows timezone database; tested on Windows 11

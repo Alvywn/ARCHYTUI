@@ -18,6 +18,21 @@ pub fn weekday(y: i32, m: u32, d: u32) -> u32 {
     ((y + y / 4 - y / 100 + y / 400 + T[(m - 1) as usize] + d as i32).rem_euclid(7)) as u32
 }
 
+pub fn iso_week(y: i32, m: u32, d: u32) -> Option<u32> {
+    if !(1..=12).contains(&m) || !(1..=days_in_month(y, m)).contains(&d) { return None; }
+    let ordinal = (1..m).map(|month| days_in_month(y, month)).sum::<u32>() + d;
+    let weeks_in_year = |year: i32| {
+        let jan1_iso = (weekday(year, 1, 1) + 6) % 7 + 1;
+        if jan1_iso == 4 || (jan1_iso == 3 && is_leap(year)) { 53 } else { 52 }
+    };
+    let weeks_this_year = weeks_in_year(y);
+    let iso_day = (weekday(y, m, d) + 6) % 7 + 1;
+    let week = (ordinal as i32 - iso_day as i32 + 10) / 7;
+    if week < 1 { Some(weeks_in_year(y - 1)) }
+    else if week as u32 > weeks_this_year { Some(1) }
+    else { Some(week as u32) }
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct Grid {
     pub first_col: u32,
@@ -141,5 +156,14 @@ mod tests {
         assert_eq!(weekday_labels(false)[0], "Min");
         assert_eq!(weekday_labels(true)[0], "Sen");
         assert_eq!(month_name(11), "November");
+    }
+
+    #[test]
+    fn iso_week_numbers_handle_year_boundaries_and_invalid_dates() {
+        assert_eq!(iso_week(2021, 1, 1), Some(53));
+        assert_eq!(iso_week(2021, 1, 4), Some(1));
+        assert_eq!(iso_week(2024, 12, 31), Some(1));
+        assert_eq!(iso_week(2020, 12, 31), Some(53));
+        assert_eq!(iso_week(2024, 2, 30), None);
     }
 }

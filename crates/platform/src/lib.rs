@@ -42,5 +42,6 @@ pub mod tray;
 pub mod vdesk;
 pub mod wic;
 pub mod wifi;
+pub mod weather;
 pub mod window_actions;
 pub mod wins;

@@ -162,6 +162,8 @@ enum Action {
     NotchShape(bool),
     WidgetStyle(u8),
     WidgetGallery,
+    WeatherEnabled,
+    WeatherUnits(bool),
     BatteryPct(u8),
     RecoveryRestore,
     RecoveryReset,
@@ -712,10 +714,12 @@ impl Win {
         let Some(f) = self.edit.take() else { return };
         let t = nacre_core::settings::ShortText::new(&self.edit_buf);
         prefs::update(|s| {
-            if f == 0 {
-                s.greet_name = t;
-            } else {
-                s.greet_text = t;
+            match f {
+                0 => s.greet_name = t,
+                1 => s.greet_text = t,
+                10 if t.as_str().parse::<f64>().is_ok_and(|v| (-90.0..=90.0).contains(&v)) => s.weather_latitude = t,
+                11 if t.as_str().parse::<f64>().is_ok_and(|v| (-180.0..=180.0).contains(&v)) => s.weather_longitude = t,
+                _ => {}
             }
         });
         self.render();
@@ -1929,7 +1933,7 @@ impl Win {
                 )]
             }
             8 => vec![(
-                None,
+                Some(prefs::tr("Widget desktop")),
                 vec![
                     RowDef::Seg(
                         prefs::tr("Material widget"),
@@ -1944,6 +1948,11 @@ impl Win {
                         prefs::tr("Tambah widget").to_string(),
                         Action::WidgetGallery,
                     ),
+                    RowDef::Note(prefs::tr("Cuaca memakai Open-Meteo; koordinat dikirim hanya saat opt-in dan widget terlihat. Data cuaca CC BY 4.0.").to_string()),
+                    RowDef::Toggle(prefs::tr("Izinkan widget cuaca online"), s.weather_enabled, Action::WeatherEnabled),
+                    RowDef::Text(prefs::tr("Latitude"), s.weather_latitude.as_str().to_string(), "-6.2".to_string(), 10),
+                    RowDef::Text(prefs::tr("Longitude"), s.weather_longitude.as_str().to_string(), "106.8".to_string(), 11),
+                    RowDef::Seg(prefs::tr("Satuan suhu"), vec![(prefs::tr("Celsius"), Action::WeatherUnits(false)), (prefs::tr("Fahrenheit"), Action::WeatherUnits(true))], usize::from(s.weather_fahrenheit)),
                 ],
             )],
             9 => {
@@ -2786,8 +2795,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                             let s = prefs::get();
                             w.edit_buf = if f == 0 {
                                 s.greet_name.as_str().to_string()
-                            } else {
+                            } else if f == 1 {
                                 s.greet_text.as_str().to_string()
+                            } else if f == 10 {
+                                s.weather_latitude.as_str().to_string()
+                            } else {
+                                s.weather_longitude.as_str().to_string()
                             };
                             w.edit = Some(f);
                             w.render();
@@ -2844,6 +2857,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::WidgetStyle(v)) => prefs::update(|s| s.widget_style = v),
                 Some(Action::BatteryPct(v)) => prefs::update(|s| s.battery_pct = v),
                 Some(Action::WidgetGallery) => crate::widgets::open_gallery(),
+                Some(Action::WeatherEnabled) => prefs::update(|s| s.weather_enabled = !s.weather_enabled),
+                Some(Action::WeatherUnits(fahrenheit)) => prefs::update(|s| s.weather_fahrenheit = fahrenheit),
                 Some(Action::NotchShape(b)) => prefs::update(|s| s.notch_island = b),
                 Some(Action::MenuLogoReset) => {
                     crate::menulogo::reset();

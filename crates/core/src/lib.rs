@@ -26,3 +26,4 @@ pub mod trash;
 pub mod update;
 pub mod visibility;
 pub mod widgets;
+pub mod widget_data;

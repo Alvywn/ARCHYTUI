@@ -9,6 +9,10 @@
 
 Jika variabel kunci tidak tersedia, setup dan ZIP tetap dibuat, tetapi skrip menghapus signature lama dan memberi peringatan. Aplikasi menolak instalasi otomatis untuk rilis tersebut dan tetap menyediakan halaman rilis.
 
+## Widget cuaca dan persyaratan distribusi
+
+Widget cuaca ARCHYT memakai Free API Open-Meteo tanpa API key, secara opt-in dan hanya ketika widget terlihat. API gratis tersebut dibatasi untuk penggunaan nonkomersial, serta data forecast memakai lisensi CC BY 4.0 dan memerlukan atribusi di aplikasi. Jangan mendistribusikan build beriklan atau komersial dengan Free API; tinjau [syarat Open-Meteo](https://open-meteo.com/en/terms) dan lisensi API berbayar sebelum mengubah model distribusi. Tidak ada secret cuaca yang perlu dimasukkan ke pipeline rilis.
+
 ## Rotasi kunci
 
 Kunci publik rilis ditanam pada `crates/platform/src/update.rs`. Untuk rotasi, buat kunci baru dengan path baru, tinjau dan commit koordinat publik dari output generator, build dan uji aplikasi yang memakai kunci baru, lalu gunakan pasangan privat baru untuk semua rilis berikutnya. Aplikasi lama tidak menerima signature kunci baru; rilis pertama setelah rotasi perlu diumumkan melalui halaman rilis dan pengguna memperbarui secara manual sebelum unduhan otomatis berikutnya. Jangan menghapus cadangan privat lama sampai semua pengguna yang masih didukung sudah pindah.
