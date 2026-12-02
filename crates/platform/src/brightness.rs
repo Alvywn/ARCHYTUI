@@ -1,9 +1,15 @@
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicI32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
 use std::sync::mpsc::{channel, Sender};
+use std::time::Duration;
 use wmi::{COMLibrary, WMIConnection};
 
 static LEVEL: AtomicI32 = AtomicI32::new(-1);
+static STOP_WMI: AtomicBool = AtomicBool::new(false);
+
+pub fn stop_wmi() {
+    STOP_WMI.store(true, Ordering::Release);
+}
 
 pub fn latest() -> Option<u8> {
     let v = LEVEL.load(Ordering::Relaxed);
@@ -100,7 +106,7 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
     let n1 = notify.clone();
     std::thread::spawn(move || {
         let Ok(com) = COMLibrary::new() else { return };
-        let Ok(con) = WMIConnection::with_namespace_path("root\\WMI", com) else { return };
+        let Ok(mut con) = WMIConnection::with_namespace_path("root\\WMI", com) else { return };
         if let Some(v) = read(&con) {
             LEVEL.store(v as i32, Ordering::Relaxed);
             n1();
@@ -112,7 +118,13 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
             match cmd {
                 Cmd::Set(p) => {
                     let p = p.min(100);
-                    let path = con.query::<Methods>().ok().and_then(|m| m.into_iter().next()).map(|m| m.path);
+                    let mut path = con.query::<Methods>().ok().and_then(|m| m.into_iter().next()).map(|m| m.path);
+                    if path.is_none() {
+                        if let Ok(fresh) = WMIConnection::with_namespace_path("root\\WMI", com) {
+                            con = fresh;
+                            path = con.query::<Methods>().ok().and_then(|m| m.into_iter().next()).map(|m| m.path);
+                        }
+                    }
                     if let Some(path) = path {
                         if set(&con, &path, p) {
                             LEVEL.store(p as i32, Ordering::Relaxed);
@@ -123,7 +135,14 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
                     }
                 }
                 Cmd::Refresh => {
-                    if let Some(v) = read(&con) {
+                    let mut v = read(&con);
+                    if v.is_none() {
+                        if let Ok(fresh) = WMIConnection::with_namespace_path("root\\WMI", com) {
+                            con = fresh;
+                            v = read(&con);
+                        }
+                    }
+                    if let Some(v) = v {
                         LEVEL.store(v as i32, Ordering::Relaxed);
                         n1();
                     }
@@ -132,15 +151,29 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
         }
     });
 
+    STOP_WMI.store(false, Ordering::Release);
     let n2 = notify;
-    std::thread::spawn(move || {
+    let _ = std::thread::Builder::new().name("archyt-brightness-wmi".into()).spawn(move || {
         let Ok(com) = COMLibrary::new() else { return };
-        let Ok(con) = WMIConnection::with_namespace_path("root\\WMI", com) else { return };
-        let Ok(events) = con.raw_notification::<Event>("SELECT * FROM WmiMonitorBrightnessEvent") else { return };
-        for ev in events {
-            let Ok(ev) = ev else { break };
-            LEVEL.store(ev.brightness.min(100) as i32, Ordering::Relaxed);
-            n2();
+        while !STOP_WMI.load(Ordering::Acquire) {
+            if let Ok(con) = WMIConnection::with_namespace_path("root\\WMI", com) {
+                if let Ok(events) = con.raw_notification::<Event>("SELECT * FROM WmiMonitorBrightnessEvent") {
+                    for ev in events {
+                        if STOP_WMI.load(Ordering::Acquire) {
+                            return;
+                        }
+                        let Ok(ev) = ev else { break };
+                        LEVEL.store(ev.brightness.min(100) as i32, Ordering::Relaxed);
+                        n2();
+                    }
+                }
+            }
+            for _ in 0..30 {
+                if STOP_WMI.load(Ordering::Acquire) {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(100));
+            }
         }
     });
     Brightness { commands: tx }

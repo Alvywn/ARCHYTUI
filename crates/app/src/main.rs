@@ -261,6 +261,7 @@ fn main() {
     startmenu::shutdown();
     menubar::shutdown();
     nacre_platform::osd::stop_wmi();
+    nacre_platform::brightness::stop_wmi();
     switcher::shutdown();
     stage::shutdown();
     nacre_platform::clipboard::shutdown();
