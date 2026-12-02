@@ -35,6 +35,7 @@ pub mod startup;
 pub mod sys;
 pub mod text;
 pub mod time;
+pub mod timezone;
 pub mod tray;
 pub mod vdesk;
 pub mod wic;

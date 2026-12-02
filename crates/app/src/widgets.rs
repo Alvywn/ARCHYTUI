@@ -54,7 +54,7 @@ type Rect = (f32, f32, f32, f32);
 struct Hand {
     v: SpriteVisual,
     which: u8,
-    offset: Option<i32>,
+    zone_id: Option<&'static str>,
 }
 
 struct Widget {
@@ -220,9 +220,13 @@ fn hhmm(h: u32, m: u32) -> String {
     }
 }
 
-fn utc_minutes() -> i32 {
-    let n = time::local_now();
-    (n.hour * 60 + n.minute) as i32 - sys::utc_offset_min()
+fn utc_seconds_now() -> i64 {
+    let n = time::utc_now();
+    widgets::unix_seconds(n.year, n.month, n.day, n.hour, n.minute, n.second).unwrap_or(0)
+}
+
+fn clock_for_zone(zone_id: &str, utc_seconds: i64) -> Option<nacre_platform::timezone::ZonedTime> {
+    nacre_platform::timezone::at_utc(zone_id, utc_seconds)
 }
 
 fn area_for(bounds: nacre_core::monitor::MonitorRect, dpi: f32) -> widgets::Rect {
@@ -677,7 +681,7 @@ impl Mgr {
         let n = time::local_now();
         match kind {
             Kind::Clock => format!("{}", n.day),
-            Kind::WorldClock => format!("{}{}", n.day, n.hour),
+            Kind::WorldClock => format!("{}", utc_seconds_now().div_euclid(60)),
             Kind::Calendar | Kind::Month => format!("{}-{}-{}", n.year, n.month, n.day),
             Kind::Digital => format!("{}{}{}", n.day, n.hour, n.minute),
             Kind::Battery => format!("{:?}", sys::battery()),
@@ -976,21 +980,27 @@ impl Mgr {
                 let pad = 12.0 * d;
                 let r = ((w - 2.0 * pad - 3.0 * 10.0 * d) / 8.0).min((h - 54.0 * d) / 2.0);
                 let slot = (w - 2.0 * pad) / 4.0;
-                let utc = utc_minutes();
-                let local = sys::utc_offset_min();
-                for (k, city) in widgets::CITIES.iter().enumerate() {
+                let utc_seconds = utc_seconds_now();
+                let local = time::local_now();
+                for (k, id) in widgets::DEFAULT_WORLD_ZONE_IDS.iter().enumerate() {
+                    let Some(city) = widgets::world_zone(id) else { continue };
+                    let Some(zoned) = clock_for_zone(city.id, utc_seconds) else { continue };
                     let cx = pad + slot * (k as f32 + 0.5);
                     let cy = 14.0 * d + r;
-                    self.face(p, cx, cy, r, Some(city.offset_min), false, &mut hands);
-                    let (_, _, day, diff) = widgets::city_time(utc, local, city.offset_min);
+                    self.face(p, cx, cy, r, Some(city.id), false, &mut hands);
+                    let day = widgets::day_delta(
+                        (local.year, local.month, local.day),
+                        (zoned.year, zoned.month, zoned.day),
+                    ).unwrap_or(0);
+                    let diff = zoned.utc_offset_minutes - sys::utc_offset_min();
                     let when = match day {
                         0 => prefs::tr("Hari ini"),
-                        1 => prefs::tr("Besok"),
+                        1.. => prefs::tr("Besok"),
                         _ => prefs::tr("Kemarin"),
                     };
                     self.text(
                         p,
-                        city.name,
+                        prefs::tr(city.label_id),
                         11.5 * d,
                         600,
                         fg,
@@ -1002,7 +1012,7 @@ impl Mgr {
                     let rel = if diff == 0 {
                         when.to_string()
                     } else {
-                        format!("{when} {diff:+}{}", prefs::tr("JAM"))
+                        format!("{when} {} {}", widgets::format_utc_offset(diff), prefs::tr("JAM"))
                     };
                     self.text(p, &rel, 9.5 * d, 500, fg, cx, cy + r + 23.0 * d, 1, 0.6);
                 }
@@ -1394,7 +1404,7 @@ impl Mgr {
         cx: f32,
         cy: f32,
         r: f32,
-        offset: Option<i32>,
+        zone_id: Option<&'static str>,
         numbers: bool,
         hands: &mut Vec<Hand>,
     ) {
@@ -1468,7 +1478,7 @@ impl Mgr {
                     Y: len,
                     Z: 0.0,
                 });
-                hands.push(Hand { v, which, offset });
+                hands.push(Hand { v, which, zone_id });
             }
         }
         let dot = (r * 0.12).max(4.0);
@@ -1482,19 +1492,22 @@ impl Mgr {
 
     fn turn_hands(&mut self, i: usize, animate: bool) {
         let n = time::local_now();
-        let utc = utc_minutes();
-        let local = sys::utc_offset_min();
+        let utc_seconds = utc_seconds_now();
+        let mut zones = HashMap::new();
         let comp = self.comp.clone();
         let Some(wd) = self.list.get(i) else { return };
         for h in &wd.hands {
-            let (hh, mm) = match h.offset {
-                None => (n.hour, n.minute),
-                Some(o) => {
-                    let (a, b, _, _) = widgets::city_time(utc, local, o);
-                    (a, b)
+            let (hh, mm, ss) = match h.zone_id {
+                None => (n.hour, n.minute, n.second),
+                Some(id) => {
+                    let z = zones.entry(id).or_insert_with(|| clock_for_zone(id, utc_seconds));
+                    match z {
+                        Some(z) => (z.hour, z.minute, z.second),
+                        None => (n.hour, n.minute, n.second),
+                    }
                 }
             };
-            let (ha, ma, sa) = widgets::hands(hh, mm, n.second);
+            let (ha, ma, sa) = widgets::hands(hh, mm, ss);
             let to = match h.which {
                 0 => ha,
                 1 => ma,
@@ -2273,8 +2286,19 @@ impl Mgr {
             });
             let mut hands = self.draw(&inner, k, w, h, true);
             let n = time::local_now();
+            let utc_seconds = utc_seconds_now();
+            let mut zones = HashMap::new();
             for hd in hands.drain(..) {
-                let (a, b, c) = widgets::hands(n.hour, n.minute, n.second);
+                let (hour, minute, second) = match hd.zone_id {
+                    None => (n.hour, n.minute, n.second),
+                    Some(id) => {
+                        let z = zones.entry(id).or_insert_with(|| clock_for_zone(id, utc_seconds));
+                        z.as_ref()
+                            .map(|z| (z.hour, z.minute, z.second))
+                            .unwrap_or((n.hour, n.minute, n.second))
+                    }
+                };
+                let (a, b, c) = widgets::hands(hour, minute, second);
                 let _ = hd.v.SetRotationAngleInDegrees(match hd.which {
                     0 => a,
                     1 => b,

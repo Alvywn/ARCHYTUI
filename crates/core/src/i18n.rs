@@ -22,6 +22,7 @@ impl Lang {
 }
 
 const EN: &[(&str, &str)] = &[
+    ("Singapura", "Singapore"),
     ("Pengaturan", "Settings"),
     ("Pengaturan ARCHYT…", "ARCHYT Settings…"),
     ("MODE PENUH", "FULL MODE"),

@@ -68,6 +68,8 @@ It is one small native program: no Electron, no web view, no background services
 - **Fixes**: the Visor battery percentage keeps updating instead of freezing after the first reading, and the Wi‑Fi and
   Bluetooth controls in the Quick Panel open their menus again instead of closing straight away.
 
+- **World Clock** uses Windows timezone data through IANA IDs, including daylight saving transitions and half-hour or quarter-hour UTC offsets. Existing widget layout files continue to load unchanged.
+
 ### In 0.4.0
 
 - **Desktop widgets**: Clock, World Clock, Today, Month, Digital Clock, Battery and System Monitor, in the **Original** or
@@ -457,7 +459,7 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 **Known limitations**: dragging a Scene card onto the stage isn’t implemented (Shift‑click to group); Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
 action); only Bluetooth audio devices connect from the menu;
-*Send to phone* sends files, not folders; the World Clock uses fixed time zones without daylight saving; tested on Windows 11
+*Send to phone* sends files, not folders; World Clock rules come from the Windows timezone database; tested on Windows 11
 with a single primary display. Rail and Visor can target a selected display; Deck can target the primary or selected display, or follow the cursor in Smart/Overlay mode. Quick Search and volume/brightness HUD open on the cursor display; Screen Corners are available on each connected display. Widget positions now include the display device name and fall back to the primary display when it is disconnected. Rail on every display is not available yet. Scene is disabled with multiple displays to avoid parking windows across displays; Overview is limited to windows centered on the primary display. Multi-display hardware testing is still pending. Layout resets take effect after restarting ARCHYT. Safe mode does not load Quick Panel, Quick
 Search, Scene, Widgets or the other optional overlays.
 

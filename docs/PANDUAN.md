@@ -393,6 +393,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 - Overview hanya menampilkan jendela yang titik tengahnya berada di monitor utama. Overview yang terbuka ditutup saat konfigurasi monitor berubah agar tidak memakai geometri layar lama.
 - Rail pada semua monitor belum tersedia; Rail memakai satu window. Monitor terpilih yang tidak lagi tersambung fallback ke monitor utama.
 - Penempatan Deck, Quick Search, HUD, widget, dan Screen Corners sudah memakai monitor target/kursor sesuai keterangannya di atas. Ukuran elemen belum diuji pada konfigurasi DPI campuran.
+- Jam Dunia memakai ID zona waktu IANA dan data zona waktu Windows, sehingga DST serta offset setengah/seperempat jam mengikuti tanggal. Layout widget lama tetap dibaca.
 - Perilaku monitor fisik masih perlu uji manual pada Windows: satu monitor, dua monitor beda DPI, hot-plug, dan sleep/resume.
 - Safe mode tidak memuat Quick Panel, Quick Search, Scene, Widgets, dan overlay opsional lain. Reset layout baru diterapkan setelah ARCHYT dimulai ulang.
 

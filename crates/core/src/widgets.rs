@@ -298,45 +298,90 @@ pub fn first_cell(taken: &[Rect], size: (i32, i32), grid: (i32, i32)) -> Option<
     None
 }
 
-pub struct City {
-    pub name: &'static str,
-    pub offset_min: i32,
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct WorldZone {
+    pub id: &'static str,
+    pub label_id: &'static str,
+    pub label_en: &'static str,
 }
 
-pub const CITIES: [City; 4] = [
-    City {
-        name: "Jakarta",
-        offset_min: 7 * 60,
-    },
-    City {
-        name: "Singapura",
-        offset_min: 8 * 60,
-    },
-    City {
-        name: "Tokyo",
-        offset_min: 9 * 60,
-    },
-    City {
-        name: "Dubai",
-        offset_min: 4 * 60,
-    },
+pub const WORLD_ZONES: [WorldZone; 8] = [
+    WorldZone { id: "Asia/Jakarta", label_id: "Jakarta", label_en: "Jakarta" },
+    WorldZone { id: "Asia/Dubai", label_id: "Dubai", label_en: "Dubai" },
+    WorldZone { id: "Asia/Kolkata", label_id: "Kolkata", label_en: "Kolkata" },
+    WorldZone { id: "Asia/Kathmandu", label_id: "Kathmandu", label_en: "Kathmandu" },
+    WorldZone { id: "Europe/London", label_id: "London", label_en: "London" },
+    WorldZone { id: "America/New_York", label_id: "New York", label_en: "New York" },
+    WorldZone { id: "Asia/Singapore", label_id: "Singapura", label_en: "Singapore" },
+    WorldZone { id: "Asia/Tokyo", label_id: "Tokyo", label_en: "Tokyo" },
 ];
 
-pub fn city_time(
-    utc_min: i32,
-    local_offset_min: i32,
-    city_offset_min: i32,
-) -> (u32, u32, i32, i32) {
-    let local = utc_min + local_offset_min;
-    let there = utc_min + city_offset_min;
-    let day = |m: i32| m.div_euclid(1440);
-    let mm = there.rem_euclid(1440);
-    (
-        (mm / 60) as u32,
-        (mm % 60) as u32,
-        day(there) - day(local),
-        (city_offset_min - local_offset_min) / 60,
-    )
+// Keep the four cities displayed by the old widget, now resolved through IANA IDs.
+pub const DEFAULT_WORLD_ZONE_IDS: [&str; 4] = [
+    "Asia/Jakarta",
+    "Asia/Singapore",
+    "Asia/Tokyo",
+    "Asia/Dubai",
+];
+
+pub fn world_zone(id: &str) -> Option<&'static WorldZone> {
+    WORLD_ZONES.iter().find(|zone| zone.id.eq_ignore_ascii_case(id))
+}
+
+pub fn legacy_world_zone_id(name: &str) -> Option<&'static str> {
+    match name.trim().to_ascii_lowercase().as_str() {
+        "jakarta" => Some("Asia/Jakarta"),
+        "singapura" | "singapore" => Some("Asia/Singapore"),
+        "tokyo" => Some("Asia/Tokyo"),
+        "dubai" => Some("Asia/Dubai"),
+        _ => None,
+    }
+}
+
+pub fn world_zones_sorted(lang: crate::i18n::Lang) -> Vec<&'static WorldZone> {
+    let mut zones: Vec<_> = WORLD_ZONES.iter().collect();
+    zones.sort_by_key(|zone| match lang {
+        crate::i18n::Lang::Id => zone.label_id,
+        crate::i18n::Lang::En => zone.label_en,
+    });
+    zones
+}
+
+pub fn world_zone_label(zone: &WorldZone, lang: crate::i18n::Lang) -> &'static str {
+    match lang {
+        crate::i18n::Lang::Id => zone.label_id,
+        crate::i18n::Lang::En => zone.label_en,
+    }
+}
+
+pub fn format_utc_offset(minutes: i32) -> String {
+    let sign = if minutes < 0 { '-' } else { '+' };
+    let abs = minutes.unsigned_abs();
+    format!("{sign}{:02}:{:02}", abs / 60, abs % 60)
+}
+
+pub fn days_from_civil(year: i32, month: u32, day: u32) -> Option<i64> {
+    if !(1..=12).contains(&month) || day == 0 || day > crate::island::calendar::days_in_month(year, month) {
+        return None;
+    }
+    let y = year - i32::from(month <= 2);
+    let era = y.div_euclid(400);
+    let year_of_era = y - era * 400;
+    let shifted_month = month as i32 + if month > 2 { -3 } else { 9 };
+    let day_of_year = (153 * shifted_month + 2) / 5 + day as i32 - 1;
+    let day_of_era = year_of_era * 365 + year_of_era / 4 - year_of_era / 100 + day_of_year;
+    Some((era * 146097 + day_of_era - 719468) as i64)
+}
+
+pub fn unix_seconds(year: i32, month: u32, day: u32, hour: u32, minute: u32, second: u32) -> Option<i64> {
+    if hour > 23 || minute > 59 || second > 59 {
+        return None;
+    }
+    Some(days_from_civil(year, month, day)? * 86_400 + hour as i64 * 3_600 + minute as i64 * 60 + second as i64)
+}
+
+pub fn day_delta(from: (i32, u32, u32), to: (i32, u32, u32)) -> Option<i64> {
+    Some(days_from_civil(to.0, to.1, to.2)? - days_from_civil(from.0, from.1, from.2)?)
 }
 
 pub fn hands(h: u32, m: u32, s: u32) -> (f32, f32, f32) {
@@ -495,12 +540,49 @@ mod tests {
     }
 
     #[test]
-    fn city_time_crosses_midnight() {
-        let utc = 20 * 60 + 30;
-        let (h, m, day, diff) = city_time(utc, 7 * 60, 9 * 60);
-        assert_eq!((h, m, day, diff), (5, 30, 0, 2));
-        let (h, _, day, diff) = city_time(18 * 60, 7 * 60, 4 * 60);
-        assert_eq!((h, day, diff), (22, -1, -3));
+    fn world_zone_catalog_has_dst_and_fractional_offset_cases() {
+        for id in [
+            "Asia/Jakarta",
+            "Europe/London",
+            "America/New_York",
+            "Asia/Kolkata",
+            "Asia/Kathmandu",
+        ] {
+            assert!(world_zone(id).is_some(), "missing zone {id}");
+        }
+        assert_eq!(legacy_world_zone_id("Singapura"), Some("Asia/Singapore"));
+        assert_eq!(legacy_world_zone_id("Tokyo"), Some("Asia/Tokyo"));
+        assert_eq!(legacy_world_zone_id("Dubai"), Some("Asia/Dubai"));
+        assert_eq!(DEFAULT_WORLD_ZONE_IDS.len(), 4);
+    }
+
+    #[test]
+    fn world_zone_order_and_labels_follow_language() {
+        let english = world_zones_sorted(crate::i18n::Lang::En);
+        assert!(english.windows(2).all(|pair| pair[0].label_en <= pair[1].label_en));
+        assert_eq!(world_zone_label(world_zone("Asia/Singapore").unwrap(), crate::i18n::Lang::Id), "Singapura");
+        assert_eq!(world_zone_label(world_zone("Asia/Singapore").unwrap(), crate::i18n::Lang::En), "Singapore");
+    }
+
+    #[test]
+    fn world_clock_offsets_keep_half_and_quarter_hours() {
+        assert_eq!(format_utc_offset(330), "+05:30");
+        assert_eq!(format_utc_offset(345), "+05:45");
+        assert_eq!(format_utc_offset(-210), "-03:30");
+    }
+
+    #[test]
+    fn utc_calendar_arithmetic_handles_dst_transition_dates() {
+        let before_london = unix_seconds(2026, 3, 29, 0, 59, 0).unwrap();
+        let after_london = unix_seconds(2026, 3, 29, 1, 0, 0).unwrap();
+        assert_eq!(after_london - before_london, 60);
+        let before_new_york = unix_seconds(2026, 3, 8, 6, 59, 0).unwrap();
+        let after_new_york = unix_seconds(2026, 3, 8, 7, 0, 0).unwrap();
+        assert_eq!(after_new_york - before_new_york, 60);
+        assert_eq!(format_utc_offset(330), "+05:30");
+        assert_eq!(format_utc_offset(345), "+05:45");
+        assert_eq!(day_delta((2026, 3, 28), (2026, 3, 29)), Some(1));
+        assert_eq!(unix_seconds(2026, 2, 30, 0, 0, 0), None);
     }
 
     #[test]

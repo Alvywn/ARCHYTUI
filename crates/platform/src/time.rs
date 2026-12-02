@@ -1,5 +1,5 @@
 use windows::Win32::System::Diagnostics::Debug::MessageBeep;
-use windows::Win32::System::SystemInformation::GetLocalTime;
+use windows::Win32::System::SystemInformation::{GetLocalTime, GetSystemTime};
 use windows::Win32::UI::WindowsAndMessaging::MB_ICONASTERISK;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -14,6 +14,19 @@ pub struct Local {
 
 pub fn local_now() -> Local {
     let t = unsafe { GetLocalTime() };
+    Local {
+        year: t.wYear as i32,
+        month: t.wMonth as u32,
+        day: t.wDay as u32,
+        hour: t.wHour as u32,
+        minute: t.wMinute as u32,
+        second: t.wSecond as u32,
+    }
+}
+
+pub fn utc_now() -> Local {
+    // SAFETY: GetSystemTime returns a SYSTEMTIME value and does not take pointers from the caller.
+    let t = unsafe { GetSystemTime() };
     Local {
         year: t.wYear as i32,
         month: t.wMonth as u32,
