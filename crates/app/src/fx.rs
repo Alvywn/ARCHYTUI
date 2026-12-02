@@ -30,7 +30,9 @@ static FLAGGED: Mutex<Vec<isize>> = Mutex::new(Vec::new());
 static OPEN_PARKED: Mutex<Option<Parked>> = Mutex::new(None);
 const T_OPEN_POLL: usize = 7;
 const T_OPEN_END: usize = 8;
+const T_OPEN_SAFE: usize = 9;
 const OPEN_WAIT_MS: u128 = 320;
+const OPEN_SAFE_MS: u32 = 1500;
 
 struct Opening {
     hwnd: isize,
@@ -41,6 +43,62 @@ struct Opening {
 
 fn open_file() -> std::path::PathBuf {
     crate::paths::config_dir().join("opening.txt")
+}
+
+fn parked_origin(p: &Parked) -> (i32, i32) {
+    let pw = (p.rect.2 - p.rect.0).max(200);
+    let ph = (p.rect.3 - p.rect.1).max(120);
+    (park::SLIVER - pw, park::SLIVER - ph)
+}
+
+fn should_animate_open(
+    is_eligible: bool,
+    cloaked: bool,
+    parked: bool,
+    is_root_unowned: bool,
+    zoomed: bool,
+    iconic: bool,
+    frame: Option<(i32, i32, i32, i32)>,
+    screen: (i32, i32),
+) -> bool {
+    if !is_eligible || cloaked || parked || !is_root_unowned || zoomed || iconic {
+        return false;
+    }
+    match frame {
+        Some((x, y, w, h)) => {
+            w >= 120
+                && h >= 80
+                && !(w >= screen.0 && h >= screen.1)
+                && x > -2000
+                && y > -2000
+                && x + w > 0
+                && y + h > 0
+        }
+        None => false,
+    }
+}
+
+/// Returns true if a window parked by `begin_open` is still trapped off-screen
+/// (either at the exact parked sliver or resized/nudged by the app while still at
+/// negative parked coordinates) and therefore must be force-restored to `p.rect`.
+fn needs_force_unpark(cur_rect: (i32, i32, i32, i32), parked_pos: (i32, i32)) -> bool {
+    let (l, t, r, b) = cur_rect;
+    let exact_sliver = r > 0 && r <= park::SLIVER + 2 && b > 0 && b <= park::SLIVER + 2 && l < -100 && t < -50;
+    if exact_sliver {
+        return true;
+    }
+    // App resized itself while parked: `left`/`top` stayed near the negative parked origin
+    // even though `right`/`bottom` shifted out of the 0..=6 sliver window.
+    l < -50 && t < -50 && (l - parked_pos.0).abs() <= 120 && (t - parked_pos.1).abs() <= 120
+}
+
+fn window_rect(hwnd: isize) -> Option<(i32, i32, i32, i32)> {
+    // SAFETY: `GetWindowRect` safely validates `hwnd` and writes into a stack `RECT`.
+    unsafe {
+        let mut r = windows::Win32::Foundation::RECT::default();
+        GetWindowRect(HWND(hwnd as *mut _), &mut r).ok()?;
+        Some((r.left, r.top, r.right, r.bottom))
+    }
 }
 
 fn hold_parked(p: Option<Parked>) {
@@ -54,11 +112,24 @@ fn hold_parked(p: Option<Parked>) {
     }
 }
 
-fn release_parked() {
+fn release_parked(reason: &str) {
     let p = OPEN_PARKED.lock().unwrap_or_else(|e| e.into_inner()).take();
     if let Some(p) = p {
-        if park::is_parked(p.hwnd) {
+        let exact = park::is_parked(p.hwnd);
+        let forced = !exact
+            && focus::is_alive(p.hwnd)
+            && !focus::is_minimized(p.hwnd)
+            && window_rect(p.hwnd).is_some_and(|r| needs_force_unpark(r, parked_origin(&p)));
+        if exact || forced {
+            if forced {
+                log::line(
+                    "fx",
+                    &format!("pemulihan paksa jendela terparkir ({reason}) hwnd={} rect={:?}", p.hwnd, p.rect),
+                );
+            }
             park::unpark(&p);
+        } else if focus::is_alive(p.hwnd) {
+            log::line("fx", &format!("batal unpark ({reason}) hwnd={}: jendela sudah berpindah sendiri", p.hwnd));
         }
     }
     let _ = std::fs::remove_file(open_file());
@@ -203,7 +274,7 @@ pub fn init(host: &Host) -> windows_core::Result<()> {
 }
 
 pub fn restore_all() {
-    release_parked();
+    release_parked("restore_all");
     let list: Vec<isize> = std::mem::take(&mut *FLAGGED.lock().unwrap_or_else(|e| e.into_inner()));
     for h in list {
         snapshot::set_transitions_disabled(h, false);
@@ -247,22 +318,21 @@ fn flag(h: isize) {
 }
 
 fn openable(h: isize, screen: (i32, i32)) -> bool {
-    if !eligible(h) || enumerate::cloaked(h) || park::is_parked(h) {
-        return false;
-    }
-    unsafe {
+    let (is_root_unowned, zoomed, iconic) = unsafe {
         let hw = HWND(h as *mut _);
-        if GetAncestor(hw, GA_ROOT) != hw || GetWindow(hw, GW_OWNER).is_ok_and(|o| !o.0.is_null()) {
-            return false;
-        }
-        if IsZoomed(hw).as_bool() || IsIconic(hw).as_bool() {
-            return false;
-        }
-    }
-    match snapshot::frame_rect(h) {
-        Some((x, y, w, hh)) => w >= 120 && hh >= 80 && !(w >= screen.0 && hh >= screen.1) && x > -2000 && y > -2000,
-        None => false,
-    }
+        let root_unowned = GetAncestor(hw, GA_ROOT) == hw && !GetWindow(hw, GW_OWNER).is_ok_and(|o| !o.0.is_null());
+        (root_unowned, IsZoomed(hw).as_bool(), IsIconic(hw).as_bool())
+    };
+    should_animate_open(
+        eligible(h),
+        enumerate::cloaked(h),
+        park::is_parked(h),
+        is_root_unowned,
+        zoomed,
+        iconic,
+        snapshot::frame_rect(h),
+        screen,
+    )
 }
 
 fn eligible(h: isize) -> bool {
@@ -528,8 +598,10 @@ impl Fx {
         }
         hold_parked(Some(p));
         self.opening = Some(Opening { hwnd: h, target, since: std::time::Instant::now(), playing: false });
+        // SAFETY: `self.hwnd` is our live FX message window created in `init`.
         unsafe {
             SetTimer(Some(self.hwnd), T_OPEN_POLL, 16, None);
+            SetTimer(Some(self.hwnd), T_OPEN_SAFE, OPEN_SAFE_MS, None);
         }
     }
 
@@ -544,11 +616,7 @@ impl Fx {
             return;
         }
         if !focus::is_alive(h) || !park::is_parked(h) {
-            self.opening = None;
-            hold_parked(None);
-            unsafe {
-                let _ = KillTimer(Some(self.hwnd), T_OPEN_POLL);
-            }
+            self.end_open_with("poll_changed");
             return;
         }
         let shot = snapshot::capture(h, 1).filter(|s| !crate::stage::blank(&s.bmp));
@@ -568,21 +636,27 @@ impl Fx {
                             SetTimer(Some(self.hwnd), T_OPEN_END, START_DELAY + Kind::Open.ms() - 16, None);
                         }
                     }
-                    Err(_) => self.end_open(),
+                    Err(_) => self.end_open_with("surface_err"),
                 }
             }
-            None if waited > OPEN_WAIT_MS => self.end_open(),
+            None if waited > OPEN_WAIT_MS => self.end_open_with("wait_timeout"),
             None => {}
         }
     }
 
     fn end_open(&mut self) {
+        self.end_open_with("end_open");
+    }
+
+    fn end_open_with(&mut self, reason: &str) {
+        // SAFETY: `self.hwnd` is our live FX message window created in `init`.
         unsafe {
             let _ = KillTimer(Some(self.hwnd), T_OPEN_POLL);
             let _ = KillTimer(Some(self.hwnd), T_OPEN_END);
+            let _ = KillTimer(Some(self.hwnd), T_OPEN_SAFE);
         }
         if self.opening.take().is_some() {
-            release_parked();
+            release_parked(reason);
         }
     }
 
@@ -644,8 +718,7 @@ impl Fx {
                 self.parked.retain(|p| p.hwnd != h);
                 self.opened.remove(&h);
                 if self.opening.as_ref().is_some_and(|o| o.hwnd == h) {
-                    self.opening = None;
-                    hold_parked(None);
+                    self.end_open_with("destroy");
                 }
                 if let Some(s) = &self.snap {
                     if s.hwnd == h && !focus::is_alive(h) {
@@ -858,7 +931,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TIMER => {
             let id = wp.0;
             match id {
-                T_HIDE | T_CAPTURE | T_RESTORE | T_SHADOW | T_OPEN_END => {
+                T_HIDE | T_CAPTURE | T_RESTORE | T_SHADOW | T_OPEN_END | T_OPEN_SAFE => {
                     let _ = KillTimer(Some(hwnd), id);
                 }
                 _ => {}
@@ -872,7 +945,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 }
                 T_SHADOW_WATCH => fx.watch_shadow(),
                 T_OPEN_POLL => fx.poll_open(),
-                T_OPEN_END => fx.end_open(),
+                T_OPEN_END => fx.end_open_with("open_end"),
+                T_OPEN_SAFE => {
+                    if fx.opening.is_some() {
+                        log::line("fx", "batas waktu aman animasi buka terlampaui; memulihkan jendela");
+                        fx.end_open_with("safe_timeout");
+                    }
+                }
                 T_CAPTURE => fx.capture_current(true),
                 T_REFRESH => fx.capture_current(false),
                 T_HIDE => {
@@ -898,5 +977,41 @@ unsafe extern "system" fn shadow_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_NCHITTEST => LRESULT(-1),
         _ => DefWindowProcW(hwnd, msg, wp, lp),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{needs_force_unpark, should_animate_open};
+
+    #[test]
+    fn should_animate_open_rejects_invalid_and_non_top_level_windows() {
+        let scr = (1920, 1080);
+        assert!(should_animate_open(true, false, false, true, false, false, Some((100, 100, 900, 600)), scr));
+        assert!(!should_animate_open(false, false, false, true, false, false, Some((100, 100, 900, 600)), scr));
+        assert!(!should_animate_open(true, true, false, true, false, false, Some((100, 100, 900, 600)), scr));
+        assert!(!should_animate_open(true, false, true, true, false, false, Some((100, 100, 900, 600)), scr));
+        assert!(!should_animate_open(true, false, false, false, false, false, Some((100, 100, 900, 600)), scr));
+        assert!(!should_animate_open(true, false, false, true, true, false, Some((100, 100, 900, 600)), scr));
+        assert!(!should_animate_open(true, false, false, true, false, true, Some((100, 100, 900, 600)), scr));
+        assert!(!should_animate_open(true, false, false, true, false, false, Some((100, 100, 0, 0)), scr));
+        assert!(!should_animate_open(true, false, false, true, false, false, Some((0, 0, 1920, 1080)), scr));
+        assert!(!should_animate_open(true, false, false, true, false, false, Some((-900, -600, 800, 500)), scr));
+        assert!(!should_animate_open(true, false, false, true, false, false, None, scr));
+    }
+
+    #[test]
+    fn needs_force_unpark_catches_self_resized_parked_windows_but_not_onscreen_moves() {
+        let origin = (-1276, -716); // parked 1280x720 at SLIVER=4
+        // Exact parked sliver
+        assert!(needs_force_unpark((-1276, -716, 4, 4), origin));
+        // App resized wider (+40px) while parked -> right=44 (> SLIVER+2), still off-screen!
+        assert!(needs_force_unpark((-1276, -716, 44, 24), origin));
+        // App resized narrower (-40px) while parked -> right=-36 (<= 0), still off-screen!
+        assert!(needs_force_unpark((-1276, -716, -36, -16), origin));
+        // App moved itself cleanly onto the visible screen -> do NOT force-unpark
+        assert!(!needs_force_unpark((200, 120, 1480, 840), origin));
+        // Minimized to (-32000, -32000) -> far from parked origin, do NOT force-unpark
+        assert!(!needs_force_unpark((-32000, -32000, -31840, -31970), origin));
     }
 }

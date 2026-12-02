@@ -52,6 +52,9 @@ pub fn unpark(p: &Parked) {
             return;
         }
         let (l, t, r, b) = p.rect;
+        if r - l <= 0 || b - t <= 0 {
+            return;
+        }
         let _ = SetWindowPos(w, None, l, t, r - l, b - t, SWP_NOACTIVATE | SWP_NOZORDER);
         if p.maximized {
             let _ = ShowWindow(w, SW_MAXIMIZE);
