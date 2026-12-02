@@ -323,3 +323,26 @@ Impor menulis ikon ke folder staging, menyimpan folder lama sebagai backup, lalu
 **Risiko/uji manual:** verifikasi pada Windows desktop diperlukan untuk dialog file, pratinjau/konfirmasi, penerapan tema dan reset, backup/rollback folder ikon, serta refresh ikon pada Dock yang sedang berjalan. Pratinjau paket ikon saat ini hanya menampilkan metadata; gambar didekode oleh WIC tetapi tidak ditampilkan sebagai thumbnail. Tidak ada koneksi jaringan atau dependensi baru.
 
 **Commit implementasi Bagian C:** `4cf86e5a5a7e313207d035534b692b37b83697db` (`feat(theme): add shareable themes and icon packs`). Tidak ada item Bagian C yang dibatalkan.
+
+## Bagian D - Widget tambahan
+
+**Status: Selesai untuk implementasi dan verifikasi otomatis; pengujian interaksi di Windows desktop belum dilakukan.** Inventaris sumber dan keputusan kelayakan dicatat lebih dahulu di [`WIDGETS-D-INVENTORY.md`](WIDGETS-D-INVENTORY.md), commit `2f20ac6` (`docs(widgets): study additional widget sources`). Kalender sistem tidak dipakai karena integrasi dependensi/kapabilitas aplikasi yang ada tidak menyediakan kontrak kalender yang dapat diandalkan; sebagai fallback, widget Kalender membaca acara lokal dari `events.txt`.
+
+### Fitur
+
+- **Network Monitor:** membaca total byte antarmuka yang sedang aktif melalui `GetIfTable2`, menghitung laju kirim/terima, dan menampilkan riwayat ringkas. Sampling berjalan hanya ketika widget terlihat; tabel API dibebaskan dengan `FreeMibTable`. Adapter virtual dapat membuat total tumpang tindih.
+- **Sticky Notes:** editor lokal mendukung teks multiline dengan batas 64 KiB. Nilai divalidasi, perubahan disimpan ke file sementara lalu rename ke `%APPDATA%\\ARCHYT\\notes.txt`; isi teks tidak dikirim melalui jaringan.
+- **Calendar:** menampilkan kalender bulanan, nomor minggu ISO, titik penanda acara, dan daftar acara mendatang. Format satu acara per baris adalah `YYYY-MM-DD|Judul`, dengan tanggal valid dan judul maksimal 100 karakter. Data disimpan di `%APPDATA%\\ARCHYT\\events.txt`; belum ada pengulangan, impor ICS, atau sinkronisasi sistem.
+- **Weather (opsional):** mati secara default. Pengguna harus mengaktifkan widget dan mengisi koordinat lintang/bujur secara manual; tidak ada GPS atau geocoding. Permintaan HTTPS hanya menuju `api.open-meteo.com`, memilih Celsius/Fahrenheit, memiliki deadline 8 detik dan batas respons 16 KiB. Hasil di-cache di memori selama 30 menit; cache hilang ketika aplikasi ditutup. Label atribusi Open-Meteo ditampilkan pada widget. Permintaan membawa koordinat dan satuan; seperti koneksi HTTPS biasa, alamat IP terlihat oleh penyedia. Layanan gratis Open-Meteo ditujukan untuk penggunaan nonkomersial dan datanya memakai CC BY 4.0; rilis komersial perlu paket yang sesuai dan peninjauan ulang persyaratan. Rujukan: [ketentuan Open-Meteo](https://open-meteo.com/en/terms) dan [dokumentasi Forecast API](https://open-meteo.com/en/docs).
+
+Preferensi cuaca tidak ikut bundle setelan/tema karena merupakan pilihan jaringan lokal. Widget tambahan terhubung ke mekanisme daftar lama dan tetap kompatibel dengan baris `widgets.txt` yang sudah ada. String UI baru mencakup bahasa Inggris/Indonesia. Tidak ada crate baru.
+
+### File dan verifikasi
+
+**File implementasi:** `crates/core/src/widget_data.rs`, `crates/core/src/island/calendar.rs`, `crates/core/src/settings.rs`, `crates/core/src/widgets.rs`, `crates/core/src/bundle.rs`, `crates/core/src/i18n.rs`, `crates/platform/src/sys.rs`, `crates/platform/src/weather.rs`, `crates/platform/Cargo.toml`, `crates/app/src/widgets.rs`, `crates/app/src/widget_editor.rs`, `crates/app/src/settings_win.rs`, `crates/app/src/main.rs`, `README.md`, `docs/PANDUAN.md`, dan `docs/RELEASE.md`.
+
+`cargo check --workspace` lulus. `cargo test --workspace --quiet` lulus: 288 tes berhasil dan 2 diabaikan. `cargo build --workspace --release` lulus. `cargo clippy --workspace --all-targets` berakhir dengan kode keluar 0; masih ada warning workspace yang sudah ada (termasuk warning unused/dead code dan saran Clippy di modul lain). `git diff --check` bersih. Tidak ada warning baru yang tersisa pada logika core baru, klien cuaca, dan editor widget.
+
+**Uji manual yang masih perlu dilakukan pada Windows:** tunjukkan/sembunyikan Network Monitor untuk memastikan sampling berhenti saat tidak terlihat dan cek saat adapter terputus; buat, simpan, buka ulang, dan validasi Sticky Notes termasuk file rusak/batas ukuran; ubah bulan Kalender, minggu ISO, dan acara tanggal kabisat serta input acara tidak valid; pastikan data `widgets.txt` lama tetap dimuat; verifikasi cuaca tidak membuat permintaan saat default mati atau widget tersembunyi, kemudian uji opt-in, koordinat batas, pergantian satuan, cache, kegagalan/offline, domain tujuan, dan atribusi. UI desktop dan lalu lintas jaringan belum diperiksa secara langsung dalam sesi ini.
+
+**Commit implementasi Bagian D:** `a8f207ea699237d8f3106da5c263db2a5a29f46c` (`feat(widgets): add network notes events and weather`). **Tidak ada item Bagian D yang dibatalkan.** Bagian E belum dimulai.
