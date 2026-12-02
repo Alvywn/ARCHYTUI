@@ -237,3 +237,46 @@ Catatan rilis dibersihkan dari karakter kontrol, dibatasi 600 karakter, dan dita
 **Verifikasi otomatis:** `cargo check --workspace`, `cargo test --workspace` (core 233 lulus/1 diabaikan, app 10 lulus, platform 24 lulus/1 diabaikan), `cargo build --release`, dan `cargo clippy --workspace --all-targets` lulus. Clippy masih menampilkan warning lama pada file lain di workspace; tidak ada dependensi baru dan tidak ada warning baru yang tersisa pada file A1 setelah koreksi.
 
 **Risiko/uji manual:** belum diuji pada Windows desktop untuk waktu kartu, interaksi klik, lalu lintas jaringan sebelum/sesudah persetujuan, perilaku offline/rate limit, dan membuka halaman browser. Status pemeriksaan terakhir disimpan lokal di `settings.cfg`; tidak dikirim ke GitHub. Tidak ada identifier pengguna atau perangkat dalam permintaan.
+
+## Bagian A2 - Unduh, verifikasi, dan pasang
+
+**Status: Selesai untuk implementasi dan verifikasi otomatis; uji rilis nyata/VM masih perlu dilakukan.** Inventaris dan studi kelayakan dicatat di [`UPDATE-A2-INVENTORY.md`](UPDATE-A2-INVENTORY.md). Probe aset rilis publik mengonfirmasi redirect GitHub ke `release-assets.githubusercontent.com`; allowlist juga mencakup `objects.githubusercontent.com` yang dipakai GitHub untuk aset rilis. Karena repo `Alvywn/ARCHYTUI` belum memiliki rilis stabil `latest` saat studi, alur lengkap unduh dari rilis repo sendiri belum dapat diuji.
+
+### A2.1 - Instalasi dan portable
+
+**Status: Selesai.** Instalasi Inno Setup dikenali melalui `unins000.exe` di samping executable. Tombol pada ZIP portable hanya membuka halaman rilis dan tidak mengunduh atau menjalankan setup.
+
+### A2.2 - Unduh aman
+
+**Status: Selesai.** Download hanya menerima HTTPS dan host tepat `github.com`, `release-assets.githubusercontent.com`, atau `objects.githubusercontent.com`. Redirect diperiksa manual, dibatasi lima hop, dan gagal bila tujuan keluar allowlist. Installer dibatasi 100 MiB; manifest dan signature juga dibatasi. Unduhan menampilkan progres, tombol Batal membatalkan operasi WinRT, dan file kerja lama dibersihkan dari `%LOCALAPPDATA%\ARCHYT\update\` saat startup.
+
+### A2.3 - Integritas
+
+**Status: Selesai.** SHA-256 setup harus cocok dengan satu entri nama persis pada `SHA256SUMS.txt`. Byte manifest diverifikasi memakai ECDSA P-256/SHA-256 melalui Windows CNG dan public key yang ditanam di aplikasi. Signature rusak, signature dari kunci berbeda, hash tidak cocok, file berubah satu byte, atau aset hilang semuanya menghentikan pemasangan dan menghapus installer kerja. Tes platform mencakup vektor signature tetap valid/rusak/salah-kunci dan hash berbeda setelah satu byte berubah. Tidak ada crate baru.
+
+Keputusan algoritme: CNG dipilih karena ARCHYT khusus Windows, API CNG terdokumentasi Microsoft, dan feature Windows Cryptography telah digunakan oleh workspace. Generator menyimpan private key di luar repo pada `%LOCALAPPDATA%\ARCHYT\release-signing\private-key.xml`; isi private key tidak dicetak atau ditambahkan ke repo. `.gitignore` menolak pola `*private-key.xml`.
+
+### A2.4 - Konfirmasi dan shutdown
+
+**Status: Selesai.** Setelah verifikasi berhasil, kartu konfirmasi menyatakan ARCHYT akan ditutup dan installer dibuka. Pilihan Pasang menyimpan path absolut dari direktori update milik ARCHYT, menutup aplikasi melalui jalur shutdown normal dan pemulihan taskbar/ikon, lalu menjalankan setup tanpa argumen dan tanpa mode senyap. Kegagalan verifikasi menawarkan tautan ke halaman rilis.
+
+### A2.5 - Artefak dan petunjuk rilis
+
+**Status: Selesai.** `installer\build-installer.ps1` menghasilkan `SHA256SUMS.txt` untuk setup dan ZIP. Jika `ARCHYT_UPDATE_SIGNING_KEY` menunjuk ke private key yang sesuai dengan public key di binary, skrip membuat `SHA256SUMS.txt.sig`; jika tidak, signature lama dihapus dan skrip memberi peringatan. [`RELEASE.md`](RELEASE.md) menjelaskan pembuatan, penyimpanan, penggunaan, dan rotasi kunci. README Privacy serta panduan Indonesia mencantumkan host dan data jaringan.
+
+Build `0.4.1` berhasil menghasilkan `dist\ARCHYT-Setup-0.4.1.exe`, `dist\ARCHYT-0.4.1-win-x64.zip`, manifest, dan signature. Pemeriksaan privasi binary Inno Setup lulus. Hash kedua artefak cocok dengan manifest dan signature manifest valid terhadap public key aplikasi.
+
+### A2.6 - Tes
+
+**Status: Selesai otomatis.** Core menguji pemilihan nama setup persis, hash hex, parser manifest, host/redirect allowlist, signature hex, serta batas ukuran. Platform menguji CNG SHA-256 dan signature P-256. Hasil seluruh workspace: `cargo check --workspace` lulus; `cargo test --workspace` lulus (273 tes lulus, 2 diabaikan); `cargo clippy --workspace --all-targets` selesai. Warning yang masih tampil berasal dari kode lama di workspace; file A2 yang baru tidak menambah warning. `cargo build --release` di dalam skrip build setup serta kompilasi Inno Setup berhasil.
+
+### Commit A2
+
+- `59e2ce1` - `feat(update): add release integrity policies`
+- `1685df0` - `feat(update): verify and download release assets`
+- `7c8a280` - `feat(update): install verified releases after confirmation`
+- `06c421e` - `build(release): sign update manifests`
+
+**Perlu uji manual:** belum diuji dengan klik UI pada desktop Windows atau VM; belum ada rilis ARCHYT di GitHub untuk menguji redirect, pembatalan, portable-vs-installer, dan instalasi sampai halaman installer terbuka. Untuk rilis publik, unggah empat aset dengan tag yang sama: setup, ZIP portable, `SHA256SUMS.txt`, dan `SHA256SUMS.txt.sig`.
+
+**Keputusan desain akhir:** kegagalan signature/hash selalu fail-closed. Build rilis tanpa private key tetap diizinkan untuk distribusi manual, tetapi aplikasi tidak memasang otomatis. Rotasi public key membuat binary lama menolak signature baru, sehingga pengguna lama perlu memperbarui manual satu kali. Tidak ada fitur A2 yang dibatalkan.
