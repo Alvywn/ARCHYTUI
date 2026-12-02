@@ -6,6 +6,8 @@ mod tooltip;
 mod view;
 
 use crate::paths;
+use crate::strip::Strip;
+use menu::{Menu, MENU_CLOSE, MENU_PICK};
 use nacre_core::dock::items::{key_of, merge, package_family, Item, Pin};
 use nacre_core::dock::layout::{hit, layout, Layout, Metrics, Slot};
 use nacre_core::dock::reorder;
@@ -18,26 +20,26 @@ use nacre_platform::{launch, log, sys};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::{GlassPanel, GlassParams, Tier};
 use nacre_ui::host::{Host, Surface};
-use menu::{Menu, MENU_CLOSE, MENU_PICK};
 use preview::{Preview, PREVIEW_CLICK, PREVIEW_ENTER, PREVIEW_LEAVE};
 use std::collections::{HashMap, HashSet};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::time::{Duration, Instant};
-use crate::strip::Strip;
 use tooltip::Tooltip;
 use view::{spring, Kind, View};
 use windows::core::w;
-use windows::UI::Composition::{
-    CompositionDrawingSurface, CompositionObject, CompositionPropertySet, Compositor, ContainerVisual,
-    ExpressionAnimation, SpringScalarNaturalMotionAnimation,
-};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::HiDpi::GetDpiForWindow;
-use windows::Win32::UI::Input::KeyboardAndMouse::{ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT};
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    ReleaseCapture, SetCapture, TrackMouseEvent, TME_LEAVE, TRACKMOUSEEVENT,
+};
 use windows::Win32::UI::WindowsAndMessaging::*;
+use windows::UI::Composition::{
+    CompositionDrawingSurface, CompositionObject, CompositionPropertySet, Compositor,
+    ContainerVisual, ExpressionAnimation, SpringScalarNaturalMotionAnimation,
+};
 use windows_core::{Interface, HSTRING};
 use windows_numerics::Vector3;
 
@@ -62,6 +64,7 @@ const TIMER_REGION: usize = 109;
 const TIMER_RECONF: usize = 110;
 const TIMER_TRASH: usize = 111;
 const TIMER_REVEAL: usize = 112;
+const TIMER_FOLLOW_MONITOR: usize = 113;
 const TRASH_POLL_MS: u32 = 4000;
 const WM_DISPLAYCHANGE: u32 = 0x007E;
 const WM_DPICHANGED: u32 = 0x02E0;
@@ -86,7 +89,9 @@ const CMD_STACK: usize = 100;
 const DOWNLOADS_KEY: &str = "\u{0}downloads";
 
 fn downloads_key() -> String {
-    nacre_platform::downloads::folder().map(|p| p.to_string_lossy().to_string()).unwrap_or_default()
+    nacre_platform::downloads::folder()
+        .map(|p| p.to_string_lossy().to_string())
+        .unwrap_or_default()
 }
 
 pub struct Options {
@@ -141,6 +146,9 @@ pub struct Dock {
     dpi: f32,
     m: Metrics,
     screen: (i32, i32),
+    screen_rect: nacre_core::monitor::MonitorRect,
+    work_area: nacre_core::monitor::MonitorRect,
+    monitor_device: String,
     win: (i32, i32),
     win_pos: (i32, i32),
     card_y: f32,
@@ -228,7 +236,12 @@ pub fn request_appbar_resync() {
     let h = DOCK_HWND.load(Ordering::Relaxed);
     if h != 0 {
         unsafe {
-            let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APPBAR_SYNC, WPARAM(0), LPARAM(0));
+            let _ = PostMessageW(
+                Some(HWND(h as *mut _)),
+                WM_APPBAR_SYNC,
+                WPARAM(0),
+                LPARAM(0),
+            );
         }
     }
 }
@@ -307,7 +320,12 @@ pub fn cli_commands(hwnd: HWND, add: Option<String>, icon: Option<(String, Strin
 
 fn metrics_from_prefs(dpi: f32) -> Metrics {
     let s = crate::prefs::get();
-    Metrics::custom(s.dock_size as f32, s.dock_gap as f32, s.dock_zoom as f32 / 100.0, dpi)
+    Metrics::custom(
+        s.dock_size as f32,
+        s.dock_gap as f32,
+        s.dock_zoom as f32 / 100.0,
+        dpi,
+    )
 }
 
 impl Dock {
@@ -327,17 +345,55 @@ impl Dock {
                 class,
                 w!("nacre-dock"),
                 WS_POPUP,
-                0, 0, 400, 120,
-                None, None, Some(hi), None,
+                0,
+                0,
+                400,
+                120,
+                None,
+                None,
+                Some(hi),
+                None,
             )?;
+            let monitor = target_monitor();
+            let screen_rect =
+                monitor
+                    .as_ref()
+                    .map(|m| m.rect)
+                    .unwrap_or(nacre_core::monitor::MonitorRect {
+                        left: 0,
+                        top: 0,
+                        right: sys::screen_size().0,
+                        bottom: sys::screen_size().1,
+                    });
+            let work_area = monitor.as_ref().map(|m| m.work_area).unwrap_or(screen_rect);
+            let _ = SetWindowPos(
+                hwnd,
+                None,
+                screen_rect.left,
+                screen_rect.top,
+                400,
+                120,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
             let dpi = GetDpiForWindow(hwnd).max(96) as f32 / 96.0 * crate::prefs::ui_scale();
-            let screen = sys::screen_size();
+            let screen = (
+                screen_rect.right - screen_rect.left,
+                screen_rect.bottom - screen_rect.top,
+            );
             let m = metrics_from_prefs(dpi);
 
             let surface = host.attach(hwnd, (400.0, 120.0))?;
             let stage = host.compositor.CreateContainerVisual()?;
             surface.root.Children()?.InsertAtTop(&stage)?;
-            let mut panel = GlassPanel::new(&host.compositor, &stage, crate::prefs::glass((10.0, 10.0), 22.0 * dpi * crate::prefs::round(crate::prefs::Role::Dock), crate::prefs::Role::Dock))?;
+            let mut panel = GlassPanel::new(
+                &host.compositor,
+                &stage,
+                crate::prefs::glass(
+                    (10.0, 10.0),
+                    22.0 * dpi * crate::prefs::round(crate::prefs::Role::Dock),
+                    crate::prefs::Role::Dock,
+                ),
+            )?;
             let tier = opts.glass.unwrap_or_else(|| auto_tier(&sys::conditions()));
             panel.set_tier(tier)?;
             let content = host.compositor.CreateContainerVisual()?;
@@ -351,7 +407,10 @@ impl Dock {
             });
 
             custom_icons::install();
-            nacre_platform::iconpack::configure(&paths::config_dir().join("iconpack"), crate::prefs::get().icon_pack);
+            nacre_platform::iconpack::configure(
+                &paths::config_dir().join("iconpack"),
+                crate::prefs::get().icon_pack,
+            );
             let pins_path = paths::config_dir().join("pins.txt");
             let pins = pins::load(&pins_path);
             let _ = std::fs::remove_file(paths::config_dir().join("recents.txt"));
@@ -379,6 +438,9 @@ impl Dock {
                 dpi,
                 m,
                 screen,
+                screen_rect,
+                work_area,
+                monitor_device: monitor.map(|m| m.device_name).unwrap_or_default(),
                 win: (400, 120),
                 win_pos: (0, 0),
                 card_y: 0.0,
@@ -395,12 +457,23 @@ impl Dock {
                 stack_files: Vec::new(),
                 items: vec![],
                 signature: vec![],
-                icon_key: { let p = crate::prefs::get(); (p.icon_style, p.icon_tint, p.icon_pack, crate::prefs::icon_dark()) },
+                icon_key: {
+                    let p = crate::prefs::get();
+                    (
+                        p.icon_style,
+                        p.icon_tint,
+                        p.icon_pack,
+                        crate::prefs::icon_dark(),
+                    )
+                },
                 seen: vec![],
                 entries: vec![],
                 slots: vec![],
                 views: vec![],
-                layout: Layout { cells: vec![], total: 0.0 },
+                layout: Layout {
+                    cells: vec![],
+                    total: 0.0,
+                },
                 surfaces: HashMap::new(),
                 requested: HashSet::new(),
                 trash_full: nacre_platform::recycle::is_full(),
@@ -424,7 +497,11 @@ impl Dock {
                 menu_open: false,
                 preview_hover: false,
                 tier,
-                strip: if mode == Mode::Always { None } else { Strip::new(hwnd, STRIP_ENTER, STRIP_LEAVE).ok() },
+                strip: if mode == Mode::Always {
+                    None
+                } else {
+                    Strip::new(hwnd, STRIP_ENTER, STRIP_LEAVE).ok()
+                },
                 tooltip: None,
                 preview: None,
                 menu: None,
@@ -432,7 +509,11 @@ impl Dock {
             });
             dock.compute_geometry();
             dock.refresh_windows();
-            let _ = dock.stage.SetOffset(Vector3 { X: 0.0, Y: dock.win.1 as f32 + 8.0, Z: 0.0 });
+            let _ = dock.stage.SetOffset(Vector3 {
+                X: 0.0,
+                Y: dock.win.1 as f32 + 8.0,
+                Z: 0.0,
+            });
             let appbar = dock.opts.appbar;
             SetWindowLongPtrW(hwnd, GWLP_USERDATA, Box::into_raw(dock) as isize);
             DOCK_HWND.store(hwnd.0 as isize, Ordering::Relaxed);
@@ -449,6 +530,7 @@ impl Dock {
             });
             timer(hwnd, TIMER_START, 1600);
             timer(hwnd, TIMER_TRASH, TRASH_POLL_MS);
+            timer(hwnd, TIMER_FOLLOW_MONITOR, 120);
             log::line("dock", &format!("dibuat tier={tier:?} mode={mode:?}"));
             Ok(hwnd)
         }
@@ -472,7 +554,9 @@ impl Dock {
     fn max_content_width(&self) -> f32 {
         let area = 4000.0;
         let base = layout(&self.slots, None, area, &self.m);
-        let (Some(first), Some(last)) = (base.cells.first(), base.cells.last()) else { return 0.0 };
+        let (Some(first), Some(last)) = (base.cells.first(), base.cells.last()) else {
+            return 0.0;
+        };
         let (from, to) = (first.x, last.x + last.w);
         let mut best = base.total;
         let mut x = from;
@@ -487,34 +571,107 @@ impl Dock {
         let need = self.max_content_width() + 2.0 * self.pad_side + 40.0 * self.dpi;
         let w = (need.ceil() as i32).clamp(200, self.screen.0);
         self.win.0 = w;
-        self.win_pos = ((self.screen.0 - w) / 2, self.screen.1 - self.win.1);
+        self.win_pos = (
+            self.screen_rect.left + (self.screen.0 - w) / 2,
+            self.work_area.bottom - self.win.1,
+        );
         unsafe {
-            let _ = SetWindowPos(self.hwnd, None, self.win_pos.0, self.win_pos.1, w, self.win.1, SWP_NOACTIVATE | SWP_NOZORDER);
+            let _ = SetWindowPos(
+                self.hwnd,
+                None,
+                self.win_pos.0,
+                self.win_pos.1,
+                w,
+                self.win.1,
+                SWP_NOACTIVATE | SWP_NOZORDER,
+            );
         }
-        let _ = self._surface.root.SetSize(windows_numerics::Vector2 { X: w as f32, Y: self.win.1 as f32 });
+        let _ = self._surface.root.SetSize(windows_numerics::Vector2 {
+            X: w as f32,
+            Y: self.win.1 as f32,
+        });
         self.place_strip();
         log::line(
             "dock",
-            &format!("jendela=({},{})-({},{}) layar={}x{} dpi={}", self.win_pos.0, self.win_pos.1, self.win_pos.0 + w, self.win_pos.1 + self.win.1, self.screen.0, self.screen.1, self.dpi),
+            &format!(
+                "jendela=({},{})-({},{}) layar={}x{} dpi={}",
+                self.win_pos.0,
+                self.win_pos.1,
+                self.win_pos.0 + w,
+                self.win_pos.1 + self.win.1,
+                self.screen.0,
+                self.screen.1,
+                self.dpi
+            ),
         );
     }
 
     fn on_reconfigure(&mut self) {
-        let screen = sys::screen_size();
-        let dpi = unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0 * crate::prefs::ui_scale();
-        if screen == self.screen && (dpi - self.dpi).abs() < 0.01 {
+        let monitor = target_monitor();
+        let screen_rect =
+            monitor
+                .as_ref()
+                .map(|m| m.rect)
+                .unwrap_or(nacre_core::monitor::MonitorRect {
+                    left: 0,
+                    top: 0,
+                    right: sys::screen_size().0,
+                    bottom: sys::screen_size().1,
+                });
+        let work_area = monitor.as_ref().map(|m| m.work_area).unwrap_or(screen_rect);
+        if screen_rect != self.screen_rect {
+            // SAFETY: self.hwnd is this live Deck window; the new origin is from an enumerated monitor.
+            let _ = unsafe {
+                SetWindowPos(
+                    self.hwnd,
+                    None,
+                    screen_rect.left,
+                    screen_rect.top,
+                    self.win.0,
+                    self.win.1,
+                    SWP_NOACTIVATE | SWP_NOZORDER,
+                )
+            };
+        }
+        let screen = (
+            screen_rect.right - screen_rect.left,
+            screen_rect.bottom - screen_rect.top,
+        );
+        // SAFETY: self.hwnd is the live Deck window owned by this instance.
+        let dpi =
+            unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0 * crate::prefs::ui_scale();
+        let device = monitor
+            .as_ref()
+            .map(|m| m.device_name.as_str())
+            .unwrap_or("");
+        if screen == self.screen
+            && screen_rect == self.screen_rect
+            && device == self.monitor_device
+            && (dpi - self.dpi).abs() < 0.01
+        {
             return;
         }
-        log::line("dock", &format!("reconfigurasi {}x{}@{} → {}x{}@{}", self.screen.0, self.screen.1, self.dpi, screen.0, screen.1, dpi));
+        log::line(
+            "dock",
+            &format!(
+                "reconfigurasi {}x{}@{} → {}x{}@{}",
+                self.screen.0, self.screen.1, self.dpi, screen.0, screen.1, dpi
+            ),
+        );
         self.hide_popups();
         self.tooltip = None;
         self.preview = None;
         self.screen = screen;
+        self.screen_rect = screen_rect;
+        self.work_area = work_area;
+        self.monitor_device = monitor.map(|m| m.device_name).unwrap_or_default();
         self.dpi = dpi;
         self.m = metrics_from_prefs(dpi);
         self.pad_side = 10.0 * dpi;
         self.compute_geometry();
-        let _ = self.panel.set_radius(22.0 * dpi * crate::prefs::round(crate::prefs::Role::Dock));
+        let _ = self
+            .panel
+            .set_radius(22.0 * dpi * crate::prefs::round(crate::prefs::Role::Dock));
         self.last_card = (0.0, 0.0, 0.0, 0.0);
         self.signature.clear();
         self.refresh_windows();
@@ -552,7 +709,13 @@ impl Dock {
         if self.opts.appbar {
             self.reserve_strip();
         }
-        log::line("dock", &format!("metrik: ikon={} jarak={} zoom={} margin={}", s.dock_size, s.dock_gap, s.dock_zoom, s.dock_margin));
+        log::line(
+            "dock",
+            &format!(
+                "metrik: ikon={} jarak={} zoom={} margin={}",
+                s.dock_size, s.dock_gap, s.dock_zoom, s.dock_margin
+            ),
+        );
     }
 
     fn reserve_strip(&mut self) {
@@ -561,7 +724,16 @@ impl Dock {
         }
         let d = self.dpi;
         let strip = (self.margin + self.card_h + 4.0 * d).ceil() as i32;
-        let r = nacre_platform::shell::appbar::reserve_bottom(self.hwnd, self.screen.0, self.screen.1, strip);
+        let r = nacre_platform::shell::appbar::reserve_bottom_on(
+            self.hwnd,
+            windows::Win32::Foundation::RECT {
+                left: self.screen_rect.left,
+                top: self.screen_rect.top,
+                right: self.screen_rect.right,
+                bottom: self.screen_rect.bottom,
+            },
+            strip,
+        );
         log::line("appbar", &format!("strip={strip} hasil={r:?}"));
     }
 
@@ -575,7 +747,12 @@ impl Dock {
             let rest = layout(&self.slots, None, self.win.0 as f32, &self.m);
             let cw = rest.total + 2.0 * self.pad_side;
             let cx = (self.win.0 as f32 - cw) / 2.0;
-            (cx as i32, self.card_y as i32, (cx + cw).ceil() as i32, (self.card_y + self.card_h).ceil() as i32)
+            (
+                cx as i32,
+                self.card_y as i32,
+                (cx + cw).ceil() as i32,
+                (self.card_y + self.card_h).ceil() as i32,
+            )
         };
         unsafe {
             let rgn = CreateRectRgn(l, t, r, b);
@@ -584,7 +761,12 @@ impl Dock {
     }
 
     fn interacting(&self) -> bool {
-        self.tracking || self.preview_hover || self.menu_open || self.dragging.is_some() || self.grace || crate::startmenu::is_open()
+        self.tracking
+            || self.preview_hover
+            || self.menu_open
+            || self.dragging.is_some()
+            || self.grace
+            || crate::startmenu::is_open()
     }
 
     fn card_screen_rect(&self) -> (i32, i32, i32, i32) {
@@ -593,15 +775,24 @@ impl Dock {
         let cx = (self.win.0 as f32 - cw) / 2.0;
         let l = self.win_pos.0 + cx as i32;
         let t = self.win_pos.1 + self.card_y as i32;
-        (l, t, l + cw.ceil() as i32, t + (self.card_h + self.margin) as i32)
+        (
+            l,
+            t,
+            l + cw.ceil() as i32,
+            t + (self.card_h + self.margin) as i32,
+        )
     }
 
     fn place_strip(&self) {
         if let Some(s) = &self.strip {
-            let sw = self.win.0.max((self.screen.0 as f32 * 0.70) as i32).min(self.screen.0);
-            let sx = (self.screen.0 - sw) / 2;
+            let sw = self
+                .win
+                .0
+                .max((self.screen.0 as f32 * 0.70) as i32)
+                .min(self.screen.0);
+            let sx = self.screen_rect.left + (self.screen.0 - sw) / 2;
             let sh = (6.0 * self.dpi).round().clamp(5.0, 10.0) as i32;
-            s.place(sx, self.screen.1 - sh, sw, sh);
+            s.place(sx, self.work_area.bottom - sh, sw, sh);
         }
     }
 
@@ -620,7 +811,9 @@ impl Dock {
     fn animate_stage(&self, y: f32) {
         if let Ok(v) = f32_ref(y) {
             if self.stage_anim.SetFinalValue(&v).is_ok() {
-                let _ = self.stage.StartAnimation(&HSTRING::from("Offset.Y"), &self.stage_anim);
+                let _ = self
+                    .stage
+                    .StartAnimation(&HSTRING::from("Offset.Y"), &self.stage_anim);
             }
         }
     }
@@ -666,13 +859,21 @@ impl Dock {
         tracker::prune(focus::is_alive);
         let mut items = merge(&self.pins, &wins, &tracker::recent, &mut self.seen);
         self.heal_pins(&mut items);
-        let sig: Vec<_> = items.iter().map(|i| (i.key.clone(), i.pinned, i.hwnds.len(), i.path.clone())).collect();
+        let sig: Vec<_> = items
+            .iter()
+            .map(|i| (i.key.clone(), i.pinned, i.hwnds.len(), i.path.clone()))
+            .collect();
         self.items = items;
         if sig != self.signature {
             self.signature = sig;
             self.rebuild();
         }
-        self.overlap = overlap::evaluate(tracker::external_foreground(), std::process::id(), self.card_screen_rect(), self.screen);
+        self.overlap = overlap::evaluate_on(
+            tracker::external_foreground(),
+            std::process::id(),
+            self.card_screen_rect(),
+            self.screen_rect,
+        );
         if self.overlap.fullscreen && crate::prefs::get().above_fullscreen {
             self.overlap.fullscreen = false;
         }
@@ -684,7 +885,16 @@ impl Dock {
             "dock",
             &format!(
                 "item: {}",
-                self.items.iter().map(|i| format!("{}[{}]{}", i.name, i.hwnds.len(), if i.pinned { "*" } else { "" })).collect::<Vec<_>>().join(", ")
+                self.items
+                    .iter()
+                    .map(|i| format!(
+                        "{}[{}]{}",
+                        i.name,
+                        i.hwnds.len(),
+                        if i.pinned { "*" } else { "" }
+                    ))
+                    .collect::<Vec<_>>()
+                    .join(", ")
             ),
         );
         self.entries.clear();
@@ -704,7 +914,11 @@ impl Dock {
         }
         self.entries.push(Entry::Trash);
         for e in &self.entries {
-            self.slots.push(if matches!(e, Entry::Sep) { Slot::Separator } else { Slot::Item });
+            self.slots.push(if matches!(e, Entry::Sep) {
+                Slot::Separator
+            } else {
+                Slot::Item
+            });
         }
 
         if let Ok(kids) = self.content.Children() {
@@ -715,7 +929,12 @@ impl Dock {
         if !icons::is_themed(LAUNCHPAD_KEY) && !self.surfaces.contains_key(LAUNCHPAD_KEY) {
             let px = ((self.m.icon * self.m.max_scale * 1.15) as i32).clamp(64, 256) as u32;
             let p = crate::prefs::get();
-            let data = nacre_core::iconplate::style_icon_v(&nacre_core::iconplate::launchpad_icon(px), p.icon_style, p.icon_tint, crate::prefs::icon_dark());
+            let data = nacre_core::iconplate::style_icon_v(
+                &nacre_core::iconplate::launchpad_icon(px),
+                p.icon_style,
+                p.icon_tint,
+                crate::prefs::icon_dark(),
+            );
             if let Ok(s) = self.gfx.surface_from_bgra(px, px, &data) {
                 self.surfaces.insert(LAUNCHPAD_KEY.to_string(), s);
             }
@@ -725,15 +944,50 @@ impl Dock {
         }
         for e in self.entries.clone() {
             let v = match e {
-                Entry::Start if custom_icons::has(START_KEY) => View::app(&self.comp, &self.content, START_KEY.to_string(), icon, false, self.dpi),
+                Entry::Start if custom_icons::has(START_KEY) => View::app(
+                    &self.comp,
+                    &self.content,
+                    START_KEY.to_string(),
+                    icon,
+                    false,
+                    self.dpi,
+                ),
                 Entry::Start => View::start(&self.comp, &self.content, icon),
-                Entry::Launchpad => View::app(&self.comp, &self.content, LAUNCHPAD_KEY.to_string(), icon, false, self.dpi),
+                Entry::Launchpad => View::app(
+                    &self.comp,
+                    &self.content,
+                    LAUNCHPAD_KEY.to_string(),
+                    icon,
+                    false,
+                    self.dpi,
+                ),
                 Entry::Sep => View::separator(&self.comp, &self.content, self.m.separator, icon),
-                Entry::Trash => View::app(&self.comp, &self.content, TRASH_PATH.to_string(), icon, false, self.dpi),
-                Entry::Downloads => View::app(&self.comp, &self.content, downloads_key(), icon, false, self.dpi),
+                Entry::Trash => View::app(
+                    &self.comp,
+                    &self.content,
+                    TRASH_PATH.to_string(),
+                    icon,
+                    false,
+                    self.dpi,
+                ),
+                Entry::Downloads => View::app(
+                    &self.comp,
+                    &self.content,
+                    downloads_key(),
+                    icon,
+                    false,
+                    self.dpi,
+                ),
                 Entry::App(i) => {
                     let it = &self.items[i];
-                    View::app(&self.comp, &self.content, it.path.clone(), icon, it.running(), self.dpi)
+                    View::app(
+                        &self.comp,
+                        &self.content,
+                        it.path.clone(),
+                        icon,
+                        it.running(),
+                        self.dpi,
+                    )
                 }
             };
             match v {
@@ -774,10 +1028,16 @@ impl Dock {
             let area = self.win.0 as f32;
             let rest = layout(&self.slots, None, area, &self.m);
             let is_item = |i: usize| self.slots[i] == Slot::Item;
-            let nodes: Vec<CompositionObject> = self.views.iter().map(|v| v.node.cast::<CompositionObject>()).collect::<Result<_, _>>()?;
+            let nodes: Vec<CompositionObject> = self
+                .views
+                .iter()
+                .map(|v| v.node.cast::<CompositionObject>())
+                .collect::<Result<_, _>>()?;
             let props: CompositionObject = self.props.cast()?;
             let make = |text: &str| -> windows_core::Result<ExpressionAnimation> {
-                let e = self.comp.CreateExpressionAnimationWithExpression(&HSTRING::from(text))?;
+                let e = self
+                    .comp
+                    .CreateExpressionAnimationWithExpression(&HSTRING::from(text))?;
                 e.SetReferenceParameter(&HSTRING::from("p"), &props)?;
                 for (j, node) in nodes.iter().enumerate() {
                     if is_item(j) {
@@ -786,7 +1046,9 @@ impl Dock {
                 }
                 Ok(e)
             };
-            let const_total = self.slots.iter().filter(|s| **s == Slot::Separator).count() as f32 * sep + gap * (n as f32 - 1.0);
+            let const_total = self.slots.iter().filter(|s| **s == Slot::Separator).count() as f32
+                * sep
+                + gap * (n as f32 - 1.0);
             let mut total = format!("{const_total:.3}");
             for j in 0..n {
                 if is_item(j) {
@@ -804,7 +1066,11 @@ impl Dock {
                         prefix += &format!(" + {icon:.3}*n{j}.Scale.X");
                     }
                 }
-                let (w_i, base_w) = if is_item(i) { (format!("{icon:.3}*n{i}.Scale.X"), icon) } else { (format!("{sep:.3}"), sep) };
+                let (w_i, base_w) = if is_item(i) {
+                    (format!("{icon:.3}*n{i}.Scale.X"), icon)
+                } else {
+                    (format!("{sep:.3}"), sep)
+                };
                 let box_x = format!("({start} + ({prefix}))");
                 let left = make(&format!("{box_x} + ({w_i})/2 - {:.3}", base_w / 2.0))?;
                 nodes[i].StartAnimation(&HSTRING::from("Offset.X"), &left)?;
@@ -824,12 +1090,16 @@ impl Dock {
                 }
             }
             let card_w = format!("({total}) + {:.3}", 2.0 * self.pad_side);
-            self.panel.bind_x_width(&make, &format!("({area:.3} - ({card_w}))/2"), &card_w)?;
+            self.panel
+                .bind_x_width(&make, &format!("({area:.3} - ({card_w}))/2"), &card_w)?;
             Ok(())
         })();
         match r {
             Ok(()) => self.exprs_ok = true,
-            Err(e) => log::line("dock", &format!("ekspresi magnifikasi gagal, memakai jalur animasi per ikon: {e}")),
+            Err(e) => log::line(
+                "dock",
+                &format!("ekspresi magnifikasi gagal, memakai jalur animasi per ikon: {e}"),
+            ),
         }
     }
 
@@ -854,7 +1124,11 @@ impl Dock {
         let cx = (self.win.0 as f32 - card_w) / 2.0;
         let card = (cx, self.card_y, card_w, self.card_h);
         let moved = |a: f32, b: f32| (a - b).abs() >= 0.5;
-        if moved(card.0, self.last_card.0) || moved(card.2, self.last_card.2) || moved(card.1, self.last_card.1) || moved(card.3, self.last_card.3) {
+        if moved(card.0, self.last_card.0)
+            || moved(card.2, self.last_card.2)
+            || moved(card.1, self.last_card.1)
+            || moved(card.3, self.last_card.3)
+        {
             let _ = self.panel.set_rect(card.0, card.1, card.2, card.3);
             self.last_card = card;
         }
@@ -872,7 +1146,12 @@ impl Dock {
         let px = ((self.m.icon * self.m.max_scale * 1.15) as i32).clamp(64, 256) as u32;
         let p = crate::prefs::get();
         let raw = nacre_core::iconplate::free(&nacre_core::trash::icon(px, self.trash_full), px);
-        let data = nacre_core::iconplate::style_icon_v(&raw, p.icon_style, p.icon_tint, crate::prefs::icon_dark());
+        let data = nacre_core::iconplate::style_icon_v(
+            &raw,
+            p.icon_style,
+            p.icon_tint,
+            crate::prefs::icon_dark(),
+        );
         if let Ok(s) = self.gfx.surface_from_bgra(px, px, &data) {
             self.surfaces.insert(TRASH_PATH.to_string(), s);
         }
@@ -897,11 +1176,20 @@ impl Dock {
         while let Ok((path, bmp)) = self.worker.results.try_recv() {
             let Some(mut b) = bmp else { continue };
             if crate::prefs::get().dock_plates && b.w == b.h && !icons::is_themed(&path) {
-                b.bgra = if path == TRASH_PATH || path == downloads_key() { nacre_core::iconplate::free(&b.bgra, b.w) } else { nacre_core::iconplate::plate(&b.bgra, b.w) };
+                b.bgra = if path == TRASH_PATH || path == downloads_key() {
+                    nacre_core::iconplate::free(&b.bgra, b.w)
+                } else {
+                    nacre_core::iconplate::plate(&b.bgra, b.w)
+                };
             }
             if !icons::is_themed(&path) {
                 let p = crate::prefs::get();
-                b.bgra = nacre_core::iconplate::style_icon_v(&b.bgra, p.icon_style, p.icon_tint, crate::prefs::icon_dark());
+                b.bgra = nacre_core::iconplate::style_icon_v(
+                    &b.bgra,
+                    p.icon_style,
+                    p.icon_tint,
+                    crate::prefs::icon_dark(),
+                );
             }
             match self.gfx.surface_from_bgra(b.w, b.h, &b.bgra) {
                 Ok(surface) => {
@@ -919,7 +1207,12 @@ impl Dock {
 
     fn apply_prefs(&mut self) {
         let s = crate::prefs::get();
-        let key = (s.icon_style, s.icon_tint, s.icon_pack, crate::prefs::icon_dark());
+        let key = (
+            s.icon_style,
+            s.icon_tint,
+            s.icon_pack,
+            crate::prefs::icon_dark(),
+        );
         if key != self.icon_key {
             self.icon_key = key;
             nacre_platform::iconpack::configure(&paths::config_dir().join("iconpack"), s.icon_pack);
@@ -942,7 +1235,14 @@ impl Dock {
             } else if self.opts.appbar {
                 self.reserve_strip();
             }
-            log::line("dock", if self.off { "dinonaktifkan" } else { "diaktifkan" });
+            log::line(
+                "dock",
+                if self.off {
+                    "dinonaktifkan"
+                } else {
+                    "diaktifkan"
+                },
+            );
             self.update_visibility();
         }
         let (mode, appbar) = (s.dock.mode(), s.dock.reserves());
@@ -967,10 +1267,15 @@ impl Dock {
             log::line("dock", &format!("perilaku → {mode:?} cadangan={appbar}"));
         }
         self.apply_metrics();
-        let (themed, dark) = (crate::prefs::look(crate::prefs::Role::Dock), crate::prefs::look(crate::prefs::Role::Dark));
+        let (themed, dark) = (
+            crate::prefs::look(crate::prefs::Role::Dock),
+            crate::prefs::look(crate::prefs::Role::Dark),
+        );
         let base = GlassParams::dark((10.0, 10.0), 22.0 * self.dpi);
         let _ = self.panel.set_params(crate::prefs::apply(base, &themed));
-        let _ = self.panel.set_radius(22.0 * self.dpi * crate::prefs::round(crate::prefs::Role::Dock));
+        let _ = self
+            .panel
+            .set_radius(22.0 * self.dpi * crate::prefs::round(crate::prefs::Role::Dock));
         let pd = crate::prefs::apply(base, &dark);
         if let Some(t) = self.tooltip.as_mut() {
             t.apply_look(pd);
@@ -984,7 +1289,10 @@ impl Dock {
     }
 
     fn refresh_tier(&mut self) {
-        let t = self.opts.glass.unwrap_or_else(|| auto_tier(&sys::conditions()));
+        let t = self
+            .opts
+            .glass
+            .unwrap_or_else(|| auto_tier(&sys::conditions()));
         if t != self.tier {
             self.tier = t;
             let _ = self.panel.set_tier(t);
@@ -1033,15 +1341,23 @@ impl Dock {
             Some(Entry::App(i)) => match self.items.get(*i) {
                 Some(it) => {
                     let f = nacre_platform::wins::names::friendly(&it.path);
-                    if f.is_empty() { it.name.clone() } else { f }
+                    if f.is_empty() {
+                        it.name.clone()
+                    } else {
+                        f
+                    }
                 }
                 None => return,
             },
             _ => return,
         };
-        let Some((cx, top)) = self.icon_anchor(slot) else { return };
+        let Some((cx, top)) = self.icon_anchor(slot) else {
+            return;
+        };
         if self.tooltip.is_none() {
-            self.tooltip = Tooltip::new(&self.comp, self.dpi, self.screen.0).ok().map(|mut t| {
+            self.tooltip = Tooltip::new(&self.comp, self.dpi, self.screen.0)
+                .ok()
+                .map(|mut t| {
                 t.set_tier(self.tier);
                 t
             });
@@ -1059,17 +1375,26 @@ impl Dock {
         if self.dragging.is_some() {
             return;
         }
-        let Some(Entry::App(i)) = self.entries.get(slot).copied() else { return };
+        let Some(Entry::App(i)) = self.entries.get(slot).copied() else {
+            return;
+        };
         let Some(it) = self.items.get(i) else { return };
         if !it.running() {
             return;
         }
-        let wins: Vec<(isize, String, bool)> =
-            it.hwnds.iter().map(|h| (*h, focus::title(*h), focus::is_minimized(*h))).collect();
+        let wins: Vec<(isize, String, bool)> = it
+            .hwnds
+            .iter()
+            .map(|h| (*h, focus::title(*h), focus::is_minimized(*h)))
+            .collect();
         let icon = self.surfaces.get(&it.path).cloned();
-        let Some((cx, top)) = self.icon_anchor(slot) else { return };
+        let Some((cx, top)) = self.icon_anchor(slot) else {
+            return;
+        };
         if self.preview.is_none() {
-            self.preview = Preview::new(&self.comp, self.hwnd, self.dpi, self.screen.0).ok().map(|mut p| {
+            self.preview = Preview::new(&self.comp, self.hwnd, self.dpi, self.screen.0)
+                .ok()
+                .map(|mut p| {
                 let _ = p.panel_mut().set_tier(self.tier);
                 p
             });
@@ -1124,7 +1449,9 @@ impl Dock {
                 }
             }
         }
-        if self.cursor.is_some_and(|c| (c - x).abs() < 0.5) || (!self.exprs_ok && self.last_apply.elapsed() < Duration::from_millis(10)) {
+        if self.cursor.is_some_and(|c| (c - x).abs() < 0.5)
+            || (!self.exprs_ok && self.last_apply.elapsed() < Duration::from_millis(10))
+        {
             return;
         }
         self.cursor = Some(x);
@@ -1172,7 +1499,12 @@ impl Dock {
                 Entry::App(i) if self.items.get(i).is_some_and(|it| it.pinned) => Some(i),
                 _ => None,
             };
-            self.press = Some(Press { slot, x, y, pinned_item });
+            self.press = Some(Press {
+                slot,
+                x,
+                y,
+                pinned_item,
+            });
             unsafe {
                 SetCapture(self.hwnd);
             }
@@ -1207,8 +1539,13 @@ impl Dock {
             .filter(|(_, e)| matches!(e, Entry::App(i) if self.items.get(*i).is_some_and(|it| it.pinned)))
             .map(|(s, _)| s)
             .collect();
-        let Some(from) = pinned_slots.iter().position(|s| *s == dragged) else { return };
-        let centers: Vec<f32> = pinned_slots.iter().map(|s| rest.cells[*s].x + rest.cells[*s].w / 2.0).collect();
+        let Some(from) = pinned_slots.iter().position(|s| *s == dragged) else {
+            return;
+        };
+        let centers: Vec<f32> = pinned_slots
+            .iter()
+            .map(|s| rest.cells[*s].x + rest.cells[*s].w / 2.0)
+            .collect();
         let mut order = pinned_slots.clone();
         reorder::move_to(&mut order, from, reorder::target_index(&centers, x));
         let mut display: Vec<usize> = (0..self.views.len()).collect();
@@ -1264,24 +1601,36 @@ impl Dock {
                 log::line("pins", &format!("simpan gagal: {e}"));
             }
         }
-        log::line("dock", &format!("drag selesai dari={from} atas={dropped_above} berubah={changed}"));
+        log::line(
+            "dock",
+            &format!("drag selesai dari={from} atas={dropped_above} berubah={changed}"),
+        );
         self.signature.clear();
         self.refresh_windows();
         self.apply(self.cursor, false);
     }
 
     fn on_click(&mut self, x: f32) {
-        let Some((idx, entry)) = self.entry_at(x) else { return };
+        let Some((idx, entry)) = self.entry_at(x) else {
+            return;
+        };
         self.hide_popups();
         match entry {
             Entry::Start => {
                 let (l, top, _, _) = self.card_screen_rect();
-                let cx = self.layout.cells.get(idx).map(|c| l + (c.x + c.w / 2.0) as i32).unwrap_or(self.screen.0 / 2);
+                let cx = self
+                    .layout
+                    .cells
+                    .get(idx)
+                    .map(|c| l + (c.x + c.w / 2.0) as i32)
+                    .unwrap_or(self.screen.0 / 2);
                 crate::startmenu::toggle(&self.comp, cx, top, self.dpi);
             }
             Entry::Launchpad => crate::launchpad::toggle(),
             Entry::App(i) => {
-                let Some(it) = self.items.get(i).cloned() else { return };
+                let Some(it) = self.items.get(i).cloned() else {
+                    return;
+                };
                 if it.running() {
                     let target = if it.hwnds.len() > 1 {
                         next_in_ring(&it.hwnds, focus::foreground()).unwrap_or(it.hwnds[0])
@@ -1289,7 +1638,10 @@ impl Dock {
                         it.hwnds[0]
                     };
                     let ok = self.activate_target(target);
-                    log::line("dock", &format!("aktifkan {} hwnd={target} ok={ok}", it.name));
+                    log::line(
+                        "dock",
+                        &format!("aktifkan {} hwnd={target} ok={ok}", it.name),
+                    );
                 } else {
                     launch::open(&it.path);
                     if let Some(v) = self.views.get(idx) {
@@ -1317,10 +1669,18 @@ impl Dock {
 
     fn icon_rect(&self, hwnd: isize) -> Option<(i32, i32, i32, i32)> {
         let item = self.items.iter().position(|it| it.hwnds.contains(&hwnd))?;
-        let j = self.entries.iter().position(|e| matches!(e, Entry::App(i) if *i == item))?;
+        let j = self
+            .entries
+            .iter()
+            .position(|e| matches!(e, Entry::App(i) if *i == item))?;
         let rest = layout(&self.slots, None, self.win.0 as f32, &self.m);
         let c = rest.cells.get(j)?;
-        Some((self.win_pos.0 + c.x as i32, self.win_pos.1 + self.icon_y as i32, c.w as i32, self.m.icon as i32))
+        Some((
+            self.win_pos.0 + c.x as i32,
+            self.win_pos.1 + self.icon_y as i32,
+            c.w as i32,
+            self.m.icon as i32,
+        ))
     }
 
     fn on_middle_click(&mut self, x: f32) {
@@ -1333,12 +1693,36 @@ impl Dock {
 
     fn menu_info(&self, x: f32) -> MenuInfo {
         match self.entry_at(x) {
-            Some((_, Entry::App(i))) => MenuInfo { item: self.items.get(i).cloned(), trash: false, special: None },
-            Some((_, Entry::Trash)) => MenuInfo { item: None, trash: true, special: None },
-            Some((_, Entry::Downloads)) => MenuInfo { item: None, trash: false, special: Some(DOWNLOADS_KEY) },
-            Some((_, Entry::Start)) => MenuInfo { item: None, trash: false, special: Some(START_KEY) },
-            Some((_, Entry::Launchpad)) => MenuInfo { item: None, trash: false, special: Some(LAUNCHPAD_KEY) },
-            _ => MenuInfo { item: None, trash: false, special: None },
+            Some((_, Entry::App(i))) => MenuInfo {
+                item: self.items.get(i).cloned(),
+                trash: false,
+                special: None,
+            },
+            Some((_, Entry::Trash)) => MenuInfo {
+                item: None,
+                trash: true,
+                special: None,
+            },
+            Some((_, Entry::Downloads)) => MenuInfo {
+                item: None,
+                trash: false,
+                special: Some(DOWNLOADS_KEY),
+            },
+            Some((_, Entry::Start)) => MenuInfo {
+                item: None,
+                trash: false,
+                special: Some(START_KEY),
+            },
+            Some((_, Entry::Launchpad)) => MenuInfo {
+                item: None,
+                trash: false,
+                special: Some(LAUNCHPAD_KEY),
+            },
+            _ => MenuInfo {
+                item: None,
+                trash: false,
+                special: None,
+            },
         }
     }
 
@@ -1348,43 +1732,113 @@ impl Dock {
         let info = self.menu_info(x);
         let mut items = Vec::new();
         if info.trash {
-            items.push(menu::Item::action(CMD_TRASH_OPEN, crate::prefs::tr("Buka"), true));
-            items.push(menu::Item::action(CMD_TRASH_EMPTY, crate::prefs::tr("Kosongkan tempat sampah"), true));
+            items.push(menu::Item::action(
+                CMD_TRASH_OPEN,
+                crate::prefs::tr("Buka"),
+                true,
+            ));
+            items.push(menu::Item::action(
+                CMD_TRASH_EMPTY,
+                crate::prefs::tr("Kosongkan tempat sampah"),
+                true,
+            ));
         }
         if let Some(it) = &info.item {
             items.push(menu::Item::action(CMD_OPEN, crate::prefs::tr("Buka"), true));
             let can_pin = it.pinned || !it.path.contains('?');
-            items.push(menu::Item::action(CMD_PIN, crate::prefs::tr(if it.pinned { "Hapus dari Deck" } else { "Simpan di Deck" }), can_pin));
-            items.push(menu::Item::action(CMD_ICON, crate::prefs::tr("Ubah ikon…"), true));
+            items.push(menu::Item::action(
+                CMD_PIN,
+                crate::prefs::tr(if it.pinned {
+                    "Hapus dari Deck"
+                } else {
+                    "Simpan di Deck"
+                }),
+                can_pin,
+            ));
+            items.push(menu::Item::action(
+                CMD_ICON,
+                crate::prefs::tr("Ubah ikon…"),
+                true,
+            ));
             if custom_icons::has(&it.path) {
-                items.push(menu::Item::action(CMD_ICON_RESET, crate::prefs::tr("Kembalikan ikon asli"), true));
+                items.push(menu::Item::action(
+                    CMD_ICON_RESET,
+                    crate::prefs::tr("Kembalikan ikon asli"),
+                    true,
+                ));
             }
             if it.running() {
                 items.push(menu::Item::separator());
-                items.push(menu::Item::action(CMD_CLOSE, crate::prefs::tr("Tutup"), true));
+                items.push(menu::Item::action(
+                    CMD_CLOSE,
+                    crate::prefs::tr("Tutup"),
+                    true,
+                ));
             }
         }
         if info.special == Some(DOWNLOADS_KEY) {
-            items.push(menu::Item::action(CMD_STACK_FOLDER, crate::prefs::tr("Buka folder Unduhan"), true));
+            items.push(menu::Item::action(
+                CMD_STACK_FOLDER,
+                crate::prefs::tr("Buka folder Unduhan"),
+                true,
+            ));
             items.push(menu::Item::separator());
         } else if let Some(key) = info.special {
-            items.push(menu::Item::action(CMD_OPEN, crate::prefs::tr(if key == START_KEY { "Buka menu Mulai" } else { "Buka Apps" }), true));
+            items.push(menu::Item::action(
+                CMD_OPEN,
+                crate::prefs::tr(if key == START_KEY {
+                    "Buka menu Mulai"
+                } else {
+                    "Buka Apps"
+                }),
+                true,
+            ));
             if key == START_KEY {
-                items.push(menu::Item::action(CMD_TRAY, crate::prefs::tr("Ikon Tersembunyi\u{2026}"), true));
-                items.push(menu::Item::action(CMD_WIN_START, crate::prefs::tr("Menu Mulai Windows"), true));
+                items.push(menu::Item::action(
+                    CMD_TRAY,
+                    crate::prefs::tr("Ikon Tersembunyi\u{2026}"),
+                    true,
+                ));
+                items.push(menu::Item::action(
+                    CMD_WIN_START,
+                    crate::prefs::tr("Menu Mulai Windows"),
+                    true,
+                ));
             }
-            items.push(menu::Item::action(CMD_ICON, crate::prefs::tr("Ubah ikon…"), true));
+            items.push(menu::Item::action(
+                CMD_ICON,
+                crate::prefs::tr("Ubah ikon…"),
+                true,
+            ));
             if custom_icons::has(key) {
-                items.push(menu::Item::action(CMD_ICON_RESET, crate::prefs::tr("Kembalikan ikon asli"), true));
+                items.push(menu::Item::action(
+                    CMD_ICON_RESET,
+                    crate::prefs::tr("Kembalikan ikon asli"),
+                    true,
+                ));
             }
             items.push(menu::Item::separator());
         }
-        let general = info.item.is_none() && !info.trash && (info.special.is_none() || info.special == Some(START_KEY));
+        let general = info.item.is_none()
+            && !info.trash
+            && (info.special.is_none() || info.special == Some(START_KEY));
         if general {
-            items.push(menu::Item::action(CMD_ADD, crate::prefs::tr("Tambah app ke Deck…"), true));
-            items.push(menu::Item::action(CMD_SETTINGS, crate::prefs::tr("Pengaturan ARCHYT…"), true));
+            items.push(menu::Item::action(
+                CMD_ADD,
+                crate::prefs::tr("Tambah app ke Deck…"),
+                true,
+            ));
+            items.push(menu::Item::action(
+                CMD_SETTINGS,
+                crate::prefs::tr("Pengaturan ARCHYT…"),
+                true,
+            ));
             items.push(menu::Item::separator());
-            items.push(menu::Item::action(CMD_QUIT, crate::prefs::tr("Keluar dari ARCHYT"), true));
+            items.push(menu::Item::action(
+                CMD_QUIT,
+                crate::prefs::tr("Keluar dari ARCHYT"),
+                true,
+            ));
         }
         while items.last().is_some_and(|i| i.separator) {
             items.pop();
@@ -1398,7 +1852,13 @@ impl Dock {
             let _ = GetCursorPos(&mut pt);
         }
         let bottom = self.win_pos.1 + self.card_y as i32 - (6.0 * self.dpi) as i32;
-        log::line("dock", &format!("menu: kursor=({},{}) bawah={bottom} dari klik x={x}", pt.x, pt.y));
+        log::line(
+            "dock",
+            &format!(
+                "menu: kursor=({},{}) bawah={bottom} dari klik x={x}",
+                pt.x, pt.y
+            ),
+        );
         if let Some(m) = self.menu.as_mut() {
             if let Err(e) = m.show(&self.comp, &self.gfx, items, pt.x, bottom) {
                 log::line("menu", &format!("gagal: {e}"));
@@ -1420,14 +1880,26 @@ impl Dock {
             if name.chars().count() > 48 {
                 label.push('…');
             }
-            items.push(menu::Item::action(CMD_STACK + self.stack_files.len(), &label, true));
+            items.push(menu::Item::action(
+                CMD_STACK + self.stack_files.len(),
+                &label,
+                true,
+            ));
             self.stack_files.push(path.clone());
         }
         if !items.is_empty() {
             items.push(menu::Item::separator());
         }
-        items.push(menu::Item::action(CMD_STACK_FOLDER, crate::prefs::tr("Buka folder Unduhan"), true));
-        self.pending_menu = Some(MenuInfo { item: None, trash: false, special: Some(DOWNLOADS_KEY) });
+        items.push(menu::Item::action(
+            CMD_STACK_FOLDER,
+            crate::prefs::tr("Buka folder Unduhan"),
+            true,
+        ));
+        self.pending_menu = Some(MenuInfo {
+            item: None,
+            trash: false,
+            special: Some(DOWNLOADS_KEY),
+        });
         if self.menu.is_none() {
             self.menu = Menu::new(&self.comp, self.hwnd, self.dpi, self.screen, self.tier).ok();
         }
@@ -1450,14 +1922,21 @@ impl Dock {
         let mut changed = false;
         for it in items.iter_mut().filter(|i| i.pinned) {
             if it.running() {
-                for p in self.pins.iter_mut().filter(|p| key_of(&p.path) == it.key && p.path != it.path) {
+                for p in self
+                    .pins
+                    .iter_mut()
+                    .filter(|p| key_of(&p.path) == it.key && p.path != it.path)
+                {
                     p.path = it.path.clone();
                     changed = true;
                 }
             } else if !std::path::Path::new(&it.path).exists() {
                 if let Some(family) = package_family(&it.path) {
                     let prefix = format!("shell:appsfolder\\{}!", family.to_lowercase());
-                    if let Some(app) = nacre_platform::apps::snapshot().into_iter().find(|a| a.path.to_lowercase().starts_with(&prefix)) {
+                    if let Some(app) = nacre_platform::apps::snapshot()
+                        .into_iter()
+                        .find(|a| a.path.to_lowercase().starts_with(&prefix))
+                    {
                         it.path = app.path;
                     }
                 }
@@ -1504,7 +1983,9 @@ impl Dock {
             return;
         };
         let is_store = target.to_ascii_lowercase().starts_with("shell:appsfolder");
-        if !(lower.ends_with(".exe") || lower.ends_with(".lnk")) || !(is_store || std::path::Path::new(&target).exists()) {
+        if !(lower.ends_with(".exe") || lower.ends_with(".lnk"))
+            || !(is_store || std::path::Path::new(&target).exists())
+        {
             log::line("dock", &format!("bukan app yang valid: {picked}"));
             return;
         }
@@ -1513,7 +1994,11 @@ impl Dock {
             return;
         }
         let name = if lower.ends_with(".lnk") {
-            std::path::Path::new(picked).file_stem().and_then(|s| s.to_str()).map(str::to_string).unwrap_or_else(|| pins::name_for(&target))
+            std::path::Path::new(picked)
+                .file_stem()
+                .and_then(|s| s.to_str())
+                .map(str::to_string)
+                .unwrap_or_else(|| pins::name_for(&target))
         } else {
             pins::name_for(&target)
         };
@@ -1567,7 +2052,11 @@ impl Dock {
             CMD_WIN_START => launch::toggle_start(false),
             CMD_TRAY => {
                 let (l, top, r, _) = self.card_screen_rect();
-                crate::traymenu::show(&self.comp, crate::traymenu::Anchor::Above((l + r) / 2, top), self.dpi);
+                crate::traymenu::show(
+                    &self.comp,
+                    crate::traymenu::Anchor::Above((l + r) / 2, top),
+                    self.dpi,
+                );
             }
             CMD_CLOSE => {
                 if let Some(it) = &info.item {
@@ -1581,7 +2070,10 @@ impl Dock {
                     if it.pinned {
                         self.pins.retain(|p| key_of(&p.path) != it.key);
                     } else if !it.path.contains('?') {
-                        self.pins.push(Pin { path: it.path.clone(), name: it.name.clone() });
+                        self.pins.push(Pin {
+                            path: it.path.clone(),
+                            name: it.name.clone(),
+                        });
                     }
                     if let Err(e) = pins::save(&self.pins_path, &self.pins) {
                         log::line("pins", &format!("simpan gagal: {e}"));
@@ -1593,13 +2085,20 @@ impl Dock {
             CMD_SETTINGS => crate::settings_win::open(&self.comp),
             CMD_TRASH_OPEN => launch::open("shell:RecycleBinFolder"),
             CMD_TRASH_EMPTY => unsafe {
-                let _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(Some(self.hwnd), windows::core::PCWSTR::null(), 0);
+                let _ = windows::Win32::UI::Shell::SHEmptyRecycleBinW(
+                    Some(self.hwnd),
+                    windows::core::PCWSTR::null(),
+                    0,
+                );
                 timer(self.hwnd, TIMER_TRASH, 300);
             },
             CMD_ADD => {
                 let picked = nacre_platform::pick::open_file(
                     crate::prefs::tr("Pilih aplikasi"),
-                    &[(crate::prefs::tr("Aplikasi"), "*.exe;*.lnk"), ("*.*", "*.*")],
+                    &[
+                        (crate::prefs::tr("Aplikasi"), "*.exe;*.lnk"),
+                        ("*.*", "*.*"),
+                    ],
                 );
                 if let Some(p) = picked {
                     self.add_app(&p);
@@ -1609,7 +2108,10 @@ impl Dock {
                 let key = info.special.unwrap_or(START_KEY);
                 let picked = nacre_platform::pick::open_file(
                     crate::prefs::tr("Pilih gambar ikon"),
-                    &[(crate::prefs::tr("Gambar"), "*.png;*.jpg;*.jpeg;*.ico;*.bmp;*.gif")],
+                    &[(
+                        crate::prefs::tr("Gambar"),
+                        "*.png;*.jpg;*.jpeg;*.ico;*.bmp;*.gif",
+                    )],
                 );
                 if let Some(img) = picked {
                     if custom_icons::set(key, &img) {
@@ -1632,7 +2134,10 @@ impl Dock {
                 if let Some(it) = &info.item {
                     let picked = nacre_platform::pick::open_file(
                         crate::prefs::tr("Pilih gambar ikon"),
-                        &[(crate::prefs::tr("Gambar"), "*.png;*.jpg;*.jpeg;*.ico;*.bmp;*.gif")],
+                        &[(
+                            crate::prefs::tr("Gambar"),
+                            "*.png;*.jpg;*.jpeg;*.ico;*.bmp;*.gif",
+                        )],
                     );
                     if let Some(img) = picked {
                         if custom_icons::set(&it.path, &img) {
@@ -1650,7 +2155,12 @@ impl Dock {
                 }
             }
             CMD_QUIT => unsafe {
-                let _ = PostMessageW(Some(self.main_hwnd), WM_COMMAND, WPARAM(crate::mainwin::ID_QUIT), LPARAM(0));
+                let _ = PostMessageW(
+                    Some(self.main_hwnd),
+                    WM_COMMAND,
+                    WPARAM(crate::mainwin::ID_QUIT),
+                    LPARAM(0),
+                );
             },
             _ => {}
         }
@@ -1660,6 +2170,10 @@ impl Dock {
         kill(self.hwnd, id);
         match id {
             TIMER_WINDOWS => self.refresh_windows(),
+            TIMER_FOLLOW_MONITOR => {
+                self.follow_cursor_monitor();
+                timer(self.hwnd, TIMER_FOLLOW_MONITOR, 120);
+            }
             TIMER_APPBAR => {
                 if self.opts.appbar {
                     self.reserve_strip();
@@ -1726,7 +2240,10 @@ impl Dock {
 
     fn on_strip_leave(&mut self) {
         let mut pt = POINT::default();
-        let in_dock_zone = unsafe { GetCursorPos(&mut pt).is_ok() } && pt.y >= self.screen.1 - self.win.1;
+        let in_dock_zone = unsafe { GetCursorPos(&mut pt).is_ok() }
+            && pt.x >= self.screen_rect.left
+            && pt.x < self.screen_rect.right
+            && pt.y >= self.work_area.bottom - self.win.1;
         if !in_dock_zone {
             kill(self.hwnd, TIMER_DWELL);
         }
@@ -1734,6 +2251,25 @@ impl Dock {
             self.edge_armed = false;
             self.start_grace();
             self.update_visibility();
+        }
+    }
+
+    fn follow_cursor_monitor(&mut self) {
+        let settings = crate::prefs::get();
+        if settings.dock_monitor_mode != nacre_core::settings::DockMonitorMode::FollowCursor
+            || settings.dock == nacre_core::settings::Behavior::Fixed
+        {
+            return;
+        }
+        let mut point = POINT::default();
+        // SAFETY: point is a valid writable POINT on the stack.
+        if unsafe { GetCursorPos(&mut point) }.is_err() {
+            return;
+        }
+        if nacre_platform::monitor::for_point((point.x, point.y))
+            .is_some_and(|m| m.rect != self.screen_rect)
+        {
+            self.on_reconfigure();
         }
     }
 
@@ -1753,6 +2289,29 @@ fn auto_tier(c: &sys::Conditions) -> Tier {
         Tier::Solid
     } else {
         Tier::Full
+    }
+}
+
+fn target_monitor() -> Option<nacre_platform::monitor::Monitor> {
+    let settings = crate::prefs::get();
+    match settings.dock_monitor_mode {
+        nacre_core::settings::DockMonitorMode::Primary => nacre_platform::monitor::primary(),
+        nacre_core::settings::DockMonitorMode::Selected => {
+            nacre_platform::monitor::selected_or_primary(settings.selected_monitor.as_str())
+        }
+        nacre_core::settings::DockMonitorMode::FollowCursor
+            if settings.dock != nacre_core::settings::Behavior::Fixed =>
+        {
+            let mut point = POINT::default();
+            // SAFETY: point is a valid writable POINT on the stack.
+            if unsafe { GetCursorPos(&mut point) }.is_ok() {
+                nacre_platform::monitor::for_point((point.x, point.y))
+                    .or_else(nacre_platform::monitor::primary)
+            } else {
+                nacre_platform::monitor::primary()
+            }
+        }
+        nacre_core::settings::DockMonitorMode::FollowCursor => nacre_platform::monitor::primary(),
     }
 }
 
