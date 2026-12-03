@@ -61,10 +61,30 @@ Diagnostik menambah bukti pada reproduksi berikutnya, tetapi **belum membuktikan
 
 Untuk memastikan alurnya, amati apakah memilih Steam dari panel **Ikon Tersembunyi** ARCHYT membuat proses Steam tambahan atau hanya mempertahankan proses yang ada. Bandingkan dengan membuka Steam melalui ikon tray Steam Windows saat ARCHYT tidak berjalan. Catat apakah jendela Steam muncul pada masing-masing kondisi.
 
-Perbaikan perilaku belum dibuat. Log ini disiapkan agar langkah berikutnya dapat memilih masalah berdasarkan HWND dan hasil yang benar-benar teramati.
+Log Langkah 1 tetap tersedia untuk membandingkan jalur sebelum dan sesudah perbaikan.
+
+## Langkah 2 — Pemulihan jendela tray
+
+Pemilihan jendela kini memakai metadata HWND murni di `nacre-core`. Kandidat dibatasi ke PID `TrayApp.pids`; bila tidak ada kandidat layak, ARCHYT memeriksa proses turunannya. `EnumWindows` menyertakan HWND top-level yang tersembunyi. Selektor menolak jendela ber-owner, tool-window, cloaked, off-screen, kelas IME/helper umum, judul kosong, serta ukuran di bawah 80×60. Kandidat diberi skor dengan tie-break PID dan HWND deterministik.
+
+Setelah `focus::activate`, ARCHYT mencatat nilai balik dan status jendela, lalu timer memeriksa sekitar 400 ms kemudian apakah jendela yang layak sudah terlihat, tidak minimized, tidak cloaked, dan tidak off-screen. Jika belum, ARCHYT meminta `launch::open` paling banyak sekali dan memeriksa lagi setelah sekitar 1,5 detik. Jika sejak awal tidak ada kandidat pada PID target maupun turunannya, permintaan launch menjadi satu-satunya fallback. Semua pemeriksaan menggunakan timer; UI thread tidak tidur atau menunggu.
+
+### Akar masalah dan kepastian
+
+Akar masalah tetap **dugaan**, belum terbukti: filter `enumerate::list` memang mengecualikan jendela tersembunyi dan dapat memicu launch ulang. Namun belum ada log reproduksi Steam yang membuktikan jalur yang terjadi. Perbaikan menangani jalur tersebut serta memastikan HWND yang dipilih berasal dari PID target atau turunannya. Keberhasilan aplikasi nyata masih perlu diuji manual.
+
+### Skenario uji manual
+
+- Sembunyikan Steam ke tray, lalu pilih dari **Ikon Tersembunyi**.
+- Uji Steam yang sedang minimized dan Steam yang masih berjalan tanpa jendela utama terbuka.
+- Ulangi dengan Discord, Spotify, dan aplikasi tray lain.
+- Uji aplikasi elevated, Chrome/Edge dengan banyak proses, dan dua monitor.
+- Bandingkan jumlah proses `steam.exe` sebelum dan sesudah klik; pastikan tidak ada proses tambahan yang tertinggal atau jendela off-screen.
+
+Skenario tersebut belum dijalankan dalam sesi ini.
 
 ## Berkas yang diubah
 
-- Diubah `crates/app/src/main.rs`, `crates/platform/src/log.rs`, dan `crates/platform/src/tray.rs` untuk flag serta diagnostik terbatas.
-- Diperbarui `docs/DIAGNOSIS-STEAM-ARCHYT.md` dengan pemetaan kode dan instruksi reproduksi.
-- Logika pemilihan, aktivasi, dan peluncuran tidak diubah.
+- Langkah 1 mengubah `crates/app/src/main.rs`, `crates/platform/src/log.rs`, dan `crates/platform/src/tray.rs` untuk flag serta diagnostik terbatas.
+- Langkah 2 mengubah seleksi HWND, enumerasi PID turunan, pemulihan bertimer, tes murni, `README.md`, dan `docs/PANDUAN.md`.
+- Perilaku pemulihan berubah pada Langkah 2; uji manual Windows masih diperlukan.

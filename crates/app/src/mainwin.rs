@@ -19,6 +19,11 @@ const WM_MONITOR_RECONCILE: u32 = WM_APP + 241;
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 
+pub fn handle() -> Option<HWND> {
+    let raw = MAIN_HWND.load(Ordering::Relaxed);
+    (raw != 0).then_some(HWND(raw as *mut _))
+}
+
 pub fn create() -> windows::core::Result<HWND> {
     unsafe {
         let hi = GetModuleHandleW(None)?.into();
@@ -232,6 +237,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             // SAFETY: hwnd is the live main window and this timer id belongs to it.
             let _ = KillTimer(Some(hwnd), TIMER_MONITOR_RECONCILE);
             reconcile_monitors();
+            LRESULT(0)
+        }
+        WM_TIMER if crate::tray_open::owns_timer(wp.0) => {
+            crate::tray_open::on_timer(hwnd, wp.0);
             LRESULT(0)
         }
         WM_TIMER if wp.0 == crate::updates::TIMER_PROMPT => {

@@ -435,7 +435,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     let app = with(|s| s.apps.get(idx).cloned()).flatten();
                     hide();
                     if let Some(a) = app {
-                        tray::open_or_focus(&a);
+                        crate::tray_open::open_or_focus(&a);
                     }
                 }
                 Some(Hit::Quit(idx)) => {

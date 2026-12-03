@@ -115,6 +115,57 @@ pub fn all_pids() -> Vec<u32> {
     pids
 }
 
+/// Returns live descendants of the supplied PIDs using the documented Tool Help snapshot API.
+pub fn descendant_pids(roots: &[u32]) -> Vec<u32> {
+    use std::collections::{HashMap, HashSet, VecDeque};
+
+    if roots.is_empty() {
+        return Vec::new();
+    }
+    let mut children: HashMap<u32, Vec<u32>> = HashMap::new();
+    // SAFETY: The snapshot handle is checked and closed before return; PROCESSENTRY32W.dwSize is initialized.
+    unsafe {
+        let Ok(snapshot) = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0) else {
+            return Vec::new();
+        };
+        let mut entry = PROCESSENTRY32W {
+            dwSize: std::mem::size_of::<PROCESSENTRY32W>() as u32,
+            ..Default::default()
+        };
+        if Process32FirstW(snapshot, &mut entry).is_ok() {
+            loop {
+                if entry.th32ProcessID != 0 {
+                    children
+                        .entry(entry.th32ParentProcessID)
+                        .or_default()
+                        .push(entry.th32ProcessID);
+                }
+                if Process32NextW(snapshot, &mut entry).is_err() {
+                    break;
+                }
+            }
+        }
+        let _ = CloseHandle(snapshot);
+    }
+
+    let root_set: HashSet<u32> = roots.iter().copied().collect();
+    let mut seen = root_set.clone();
+    let mut queue: VecDeque<u32> = roots.iter().copied().collect();
+    let mut descendants = Vec::new();
+    while let Some(parent) = queue.pop_front() {
+        if let Some(pids) = children.get(&parent) {
+            for &pid in pids {
+                if seen.insert(pid) {
+                    descendants.push(pid);
+                    queue.push_back(pid);
+                }
+            }
+        }
+    }
+    descendants.retain(|pid| !root_set.contains(pid));
+    descendants
+}
+
 pub fn running_pids_of_exe(exe_path: &str) -> Vec<u32> {
     let want_full = exe_path.to_lowercase();
     let want_file = want_full.rsplit(['\\', '/']).next().unwrap_or(&want_full);

@@ -26,6 +26,7 @@ mod stage;
 mod startmenu;
 mod switcher;
 mod traymenu;
+mod tray_open;
 mod mainwin;
 mod paths;
 mod popup;

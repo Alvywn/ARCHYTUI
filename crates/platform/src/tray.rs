@@ -1,5 +1,7 @@
 use crate::wins::{enumerate, focus, names};
 use crate::launch;
+use nacre_core::monitor::{has_visible_area, MonitorRect};
+use nacre_core::tray::WindowCandidate;
 use std::collections::{HashMap, HashSet};
 use windows::core::{w, BOOL, HSTRING, PWSTR};
 use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WAIT_OBJECT_0};
@@ -11,10 +13,9 @@ use windows::Win32::System::Threading::{
     OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetClassNameW, GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect,
+    EnumWindows, GetClassNameW, GetWindow, GetWindowLongW, GetWindowRect,
     GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, GWL_EXSTYLE,
-    GWL_STYLE, GW_OWNER, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
-    SM_YVIRTUALSCREEN, WS_EX_TOOLWINDOW, WS_VISIBLE, WM_CLOSE,
+    GWL_STYLE, GW_OWNER, WS_EX_TOOLWINDOW, WS_VISIBLE, WM_CLOSE,
 };
 
 #[derive(Clone, Debug)]
@@ -216,46 +217,19 @@ pub fn running() -> Vec<TrayApp> {
     list
 }
 
-pub fn open_or_focus(app: &TrayApp) {
-    let wins = enumerate::list(std::process::id());
-    let lower = app.exe.to_lowercase();
-    let selected = wins.iter().find(|w| w.path.to_lowercase() == lower);
-    if crate::log::tray_diagnostics_enabled() {
-        log_open_diagnostics(app, selected.map(|w| w.hwnd));
-    }
-    if let Some(w) = selected {
-        let activated = focus::activate(w.hwnd, 0);
-        if crate::log::tray_diagnostics_enabled() {
-            let hwnd = HWND(w.hwnd as *mut _);
-            // SAFETY: The HWND was selected from the just-completed top-level window enumeration.
-            let visible_after = unsafe { IsWindowVisible(hwnd).as_bool() };
-            // SAFETY: The HWND was selected from the just-completed top-level window enumeration.
-            let minimized_after = unsafe { IsIconic(hwnd).as_bool() };
-            crate::log::tray_line(&format!(
-                "result action=activate hwnd={:#x} activated={activated} visible_after={visible_after} minimized_after={minimized_after}",
-                w.hwnd,
-            ));
-        }
-        return;
-    }
-    launch::open(&app.exe);
-    if crate::log::tray_diagnostics_enabled() {
-        crate::log::tray_line(&format!("result action=launch_open_requested exe={:?} call_return=void_no_success_status", app.exe));
-    }
-}
-
-struct OpenDiagCtx {
+struct CandidateCtx {
     pids: HashSet<u32>,
-    count: usize,
+    monitors: Vec<MonitorRect>,
+    windows: Vec<WindowCandidate>,
 }
 
-unsafe extern "system" fn open_diag_window(hwnd: HWND, lp: LPARAM) -> BOOL {
-    // SAFETY: `lp` points to `OpenDiagCtx`, which lives through this synchronous EnumWindows call.
-    let ctx = &mut *(lp.0 as *mut OpenDiagCtx);
+unsafe extern "system" fn candidate_window(hwnd: HWND, lp: LPARAM) -> BOOL {
+    // SAFETY: `lp` points to `CandidateCtx`, which lives through this synchronous EnumWindows call.
+    let ctx = &mut *(lp.0 as *mut CandidateCtx);
     let mut pid = 0u32;
     // SAFETY: `hwnd` is supplied by EnumWindows and is valid for this callback.
     GetWindowThreadProcessId(hwnd, Some(&mut pid));
-    if !ctx.pids.contains(&pid) {
+    if pid == 0 || !ctx.pids.contains(&pid) {
         return BOOL(1);
     }
     let mut class_buf = [0u16; 128];
@@ -288,55 +262,146 @@ unsafe extern "system" fn open_diag_window(hwnd: HWND, lp: LPARAM) -> BOOL {
         std::mem::size_of::<u32>() as u32,
     )
     .is_ok();
-    // SAFETY: GetSystemMetrics performs read-only system queries for virtual desktop bounds.
-    let (vx, vy, vw, vh) = unsafe {
-        (
-            GetSystemMetrics(SM_XVIRTUALSCREEN),
-            GetSystemMetrics(SM_YVIRTUALSCREEN),
-            GetSystemMetrics(SM_CXVIRTUALSCREEN),
-            GetSystemMetrics(SM_CYVIRTUALSCREEN),
-        )
+    let offscreen = if minimized || !rect_ok || ctx.monitors.is_empty() {
+        false
+    } else {
+        let window_rect = MonitorRect { left: rect.left, top: rect.top, right: rect.right, bottom: rect.bottom };
+        !has_visible_area(window_rect, &ctx.monitors, 80)
     };
-    let offscreen = rect_ok
-        && (rect.right <= vx
-            || rect.bottom <= vy
-            || rect.left >= vx.saturating_add(vw)
-            || rect.top >= vy.saturating_add(vh));
-    ctx.count += 1;
-    crate::log::tray_line(&format!(
-        "window pid={pid} hwnd={:#x} class={:?} title={:?} rect={} style={:#x} exstyle={:#x} visible={} WS_VISIBLE={} WS_EX_TOOLWINDOW={} owner={:#x} cloaked={} cloak_query_ok={} offscreen={} minimized={}",
-        hwnd.0 as isize,
-        class,
+    let candidate = WindowCandidate {
+        hwnd: hwnd.0 as isize,
+        pid,
+        class_name: class,
         title,
-        if rect_ok { format!("{},{},{},{}", rect.left, rect.top, rect.right, rect.bottom) } else { "unknown".into() },
-        style,
-        ex_style,
-        visible,
-        style & WS_VISIBLE.0 != 0,
-        ex_style & WS_EX_TOOLWINDOW.0 != 0,
+        width: if rect_ok { rect.right.saturating_sub(rect.left) } else { 0 },
+        height: if rect_ok { rect.bottom.saturating_sub(rect.top) } else { 0 },
         owner,
-        cloaked != 0,
-        cloak_query_ok,
-        offscreen,
+        top_level: true,
+        tool_window: ex_style & WS_EX_TOOLWINDOW.0 != 0,
+        message_only: false,
+        visible: visible && style & WS_VISIBLE.0 != 0,
         minimized,
-    ));
+        cloaked: cloak_query_ok && cloaked != 0,
+        offscreen,
+    };
+    if crate::log::tray_diagnostics_enabled() {
+        crate::log::tray_line(&format!(
+            "window pid={pid} hwnd={:#x} class={:?} title={:?} rect={} style={:#x} exstyle={:#x} visible={} WS_VISIBLE={} WS_EX_TOOLWINDOW={} owner={:#x} cloaked={} offscreen={} minimized={}",
+            hwnd.0 as isize,
+            candidate.class_name,
+            candidate.title,
+            if rect_ok { format!("{},{},{},{}", rect.left, rect.top, rect.right, rect.bottom) } else { "unknown".into() },
+            style,
+            ex_style,
+            visible,
+            style & WS_VISIBLE.0 != 0,
+            candidate.tool_window,
+            owner,
+            candidate.cloaked,
+            offscreen,
+            minimized,
+        ));
+    }
+    ctx.windows.push(candidate);
     BOOL(1)
 }
 
-fn log_open_diagnostics(app: &TrayApp, selected: Option<isize>) {
-    crate::log::tray_line(&format!(
-        "open exe={:?} target_pids={:?} selected={} selected_reason={}",
-        app.exe,
-        app.pids,
-        selected.map(|h| format!("{h:#x}")).unwrap_or_else(|| "none".into()),
-        if selected.is_some() { "first_enumerate_list_path_match" } else { "no_enumerate_list_path_match" },
-    ));
-    let mut ctx = OpenDiagCtx { pids: app.pids.iter().copied().collect(), count: 0 };
+fn window_candidates(pids: &[u32]) -> Vec<WindowCandidate> {
+    if pids.is_empty() {
+        return Vec::new();
+    }
+    let monitors = crate::monitor::enumerate().into_iter().map(|monitor| monitor.rect).collect();
+    let mut ctx = CandidateCtx { pids: pids.iter().copied().collect(), monitors, windows: Vec::new() };
     // SAFETY: The callback only reads HWND metadata and writes `ctx`; EnumWindows runs synchronously.
     unsafe {
-        let _ = EnumWindows(Some(open_diag_window), LPARAM(&mut ctx as *mut OpenDiagCtx as isize));
+        let _ = EnumWindows(Some(candidate_window), LPARAM(&mut ctx as *mut CandidateCtx as isize));
     }
-    crate::log::tray_line(&format!("windows_summary target_pids={:?} top_level_count={}", app.pids, ctx.count));
+    ctx.windows
+}
+
+pub struct WindowChoice {
+    pub candidate: WindowCandidate,
+    pub pids: Vec<u32>,
+    pub source: &'static str,
+}
+
+/// Searches the tray app's own PIDs first, then its descendants only if no eligible window exists.
+pub fn choose_app_window(app: &TrayApp) -> Option<WindowChoice> {
+    let direct = window_candidates(&app.pids);
+    let direct_selected = nacre_core::tray::select_window_for_pids(&direct, &app.pids).cloned();
+    if crate::log::tray_diagnostics_enabled() {
+        log_candidate_search(app, &direct, direct_selected.as_ref(), &app.pids, "target_pid");
+    }
+    if !nacre_core::tray::should_search_descendants(&direct) {
+        if let Some(candidate) = direct_selected {
+            return Some(WindowChoice { candidate, pids: app.pids.clone(), source: "target_pid" });
+        }
+    }
+
+    let descendants = enumerate::descendant_pids(&app.pids);
+    let child_windows = window_candidates(&descendants);
+    let selected = nacre_core::tray::select_window_for_pids(&child_windows, &descendants).cloned();
+    if crate::log::tray_diagnostics_enabled() {
+        log_candidate_search(app, &child_windows, selected.as_ref(), &descendants, "descendant_pid");
+    }
+    selected.map(|candidate| WindowChoice { candidate, pids: descendants, source: "descendant_pid" })
+}
+
+fn log_candidate_search(
+    app: &TrayApp,
+    windows: &[WindowCandidate],
+    selected: Option<&WindowCandidate>,
+    pids: &[u32],
+    source: &str,
+) {
+    crate::log::tray_line(&format!(
+        "open exe={:?} target_pids={:?} search_pids={pids:?} source={source} selected={} selected_pid={} reason={}",
+        app.exe,
+        app.pids,
+        selected.map(|window| format!("{:#x}", window.hwnd)).unwrap_or_else(|| "none".into()),
+        selected.map(|window| window.pid.to_string()).unwrap_or_else(|| "none".into()),
+        if selected.is_some() { "highest_core_score_then_pid_hwnd" } else { "no_eligible_window" },
+    ));
+    for candidate in windows {
+        crate::log::tray_line(&format!(
+            "candidate hwnd={:#x} pid={} class={:?} title={:?} size={}x{} visible={} minimized={} owner={:#x} tool={} cloaked={} offscreen={} selected={}",
+            candidate.hwnd,
+            candidate.pid,
+            candidate.class_name,
+            candidate.title,
+            candidate.width,
+            candidate.height,
+            candidate.visible,
+            candidate.minimized,
+            candidate.owner,
+            candidate.tool_window,
+            candidate.cloaked,
+            candidate.offscreen,
+            selected.is_some_and(|window| candidate.hwnd == window.hwnd),
+        ));
+    }
+}
+
+pub fn activate_window(hwnd: isize) -> bool {
+    focus::activate(hwnd, 0)
+}
+
+pub fn app_window_snapshot(pids: &[u32]) -> Option<WindowCandidate> {
+    let windows = window_candidates(pids);
+    nacre_core::tray::select_window(&windows).cloned()
+}
+
+pub fn has_visible_app_window(pids: &[u32]) -> bool {
+    let windows = window_candidates(pids);
+    let visible: Vec<WindowCandidate> = windows
+        .into_iter()
+        .filter(|window| window.visible && !window.minimized && !window.cloaked && !window.offscreen)
+        .collect();
+    nacre_core::tray::select_window(&visible).is_some()
+}
+
+pub fn launch_app(app: &TrayApp) {
+    launch::open(&app.exe);
 }
 
 pub fn quit(app: &TrayApp) {

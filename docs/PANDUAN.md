@@ -400,6 +400,7 @@ Pintasan lain (screen corner) diatur di Pengaturan. Bila sebuah pintasan tidak b
 | Rail/Deck tidak terlihat di layar penuh | Aktifkan Pengaturan → Umum → **Selalu di atas jendela layar penuh** (bawaan aktif). Game dengan layar penuh eksklusif tidak bisa ditimpa. |
 | Ikon desktop tidak terlihat | Pengaturan → Umum → matikan **Sembunyikan ikon desktop saat ARCHYT berjalan**. Ikon kembali saat ARCHYT ditutup. |
 | Ikon Deck terlihat berbeda dari aslinya | Matikan **Ikon seragam** di tab DECK dan setel **Gaya ikon** ke Bawaan. |
+| App dari Ikon Tersembunyi tidak muncul | Pilih ikonnya sekali lagi. ARCHYT mencoba memulihkan jendela utama dan memeriksa hasilnya sekitar 400 ms kemudian; bila belum terlihat, ARCHYT meminta app dibuka sekali lagi dan memeriksa sekitar 1,5 detik setelahnya. App yang tidak menyediakan jendela utama standar mungkin tetap perlu dibuka dari ikon tray Windows. |
 | Kursor tetap bulat setelah ARCHYT mati | Jalankan ARCHYT lagi dan keluar normal, atau biarkan `archyt-guard.exe` memulihkannya; bisa juga dengan Pengaturan Windows → Bluetooth & perangkat → Mouse → Penunjuk mouse. |
 | Melaporkan bug | Sertakan versi Windows, langkah mengulang, dan isi `archyt.log` pada Issues proyek. |
 
