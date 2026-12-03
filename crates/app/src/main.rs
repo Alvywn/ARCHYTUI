@@ -64,6 +64,7 @@ struct Args {
     exit_after: Option<u32>,
     safe_mode: bool,
     debug_smart: bool,
+    debug_tray: bool,
 }
 
 fn flag_value(v: &[String], name: &str) -> Option<String> {
@@ -95,6 +96,7 @@ fn parse_args() -> Args {
         exit_after: v.iter().position(|a| a == "--exit-after").and_then(|i| v.get(i + 1)).and_then(|s| s.parse().ok()),
         safe_mode: v.iter().any(|a| a == "--safe-mode"),
         debug_smart: v.iter().any(|a| a == "--debug-smart"),
+        debug_tray: v.iter().any(|a| a == "--debug-tray"),
     }
 }
 
@@ -132,13 +134,14 @@ fn main() {
     }
     log::init(paths::log());
     log::configure_smart_diagnostics(args.debug_smart && !args.safe_mode);
+    nacre_platform::log::configure_tray_diagnostics(args.debug_tray);
 
     let (mutex, event) = match single_instance::acquire() {
         single_instance::Role::Secondary => return,
         single_instance::Role::Primary(m, e) => (m, e),
     };
     let _keep = mutex;
-    log::line("start", &format!("hide={} demo={} safe={} debug_smart={}", args.hide_taskbar, args.demo_surface, args.safe_mode, args.debug_smart));
+    log::line("start", &format!("hide={} demo={} safe={} debug_smart={} debug_tray={}", args.hide_taskbar, args.demo_surface, args.safe_mode, args.debug_smart, args.debug_tray));
 
     taskbar::recover_leftover(&paths::marker());
     if args.safe_mode {

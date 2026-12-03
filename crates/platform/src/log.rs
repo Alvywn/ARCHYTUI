@@ -8,6 +8,9 @@ const MAX_BYTES: u64 = 256 * 1024;
 const SMART_MAX_LINES: usize = 200;
 static SMART_ENABLED: AtomicBool = AtomicBool::new(false);
 static SMART_LINES: AtomicUsize = AtomicUsize::new(0);
+const TRAY_MAX_LINES: usize = 100;
+static TRAY_ENABLED: AtomicBool = AtomicBool::new(false);
+static TRAY_LINES: AtomicUsize = AtomicUsize::new(0);
 
 pub fn init(path: PathBuf) {
     if let Some(dir) = path.parent() {
@@ -65,4 +68,36 @@ pub fn smart_line(detail: &str) {
         .map(|d| d.as_millis())
         .unwrap_or(0);
     line("smart", &format!("ts_ms={millis} {detail}"));
+}
+
+/// Enables the bounded tray-open diagnostic stream for this process session.
+pub fn configure_tray_diagnostics(enabled: bool) {
+    TRAY_LINES.store(0, Ordering::Relaxed);
+    TRAY_ENABLED.store(enabled, Ordering::Release);
+}
+
+pub fn tray_diagnostics_enabled() -> bool {
+    TRAY_ENABLED.load(Ordering::Acquire)
+}
+
+/// Writes at most 100 timestamped tray diagnostics per process session.
+pub fn tray_line(detail: &str) {
+    if !tray_diagnostics_enabled() {
+        return;
+    }
+    let mut current = TRAY_LINES.load(Ordering::Relaxed);
+    loop {
+        if current >= TRAY_MAX_LINES {
+            return;
+        }
+        match TRAY_LINES.compare_exchange_weak(current, current + 1, Ordering::AcqRel, Ordering::Relaxed) {
+            Ok(_) => break,
+            Err(actual) => current = actual,
+        }
+    }
+    let millis = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    line("tray", &format!("ts_ms={millis} {detail}"));
 }

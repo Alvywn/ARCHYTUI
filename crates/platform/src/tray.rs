@@ -2,7 +2,8 @@ use crate::wins::{enumerate, focus, names};
 use crate::launch;
 use std::collections::{HashMap, HashSet};
 use windows::core::{w, BOOL, HSTRING, PWSTR};
-use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, WAIT_OBJECT_0};
+use windows::Win32::Foundation::{CloseHandle, HWND, LPARAM, RECT, WAIT_OBJECT_0};
+use windows::Win32::Graphics::Dwm::{DwmGetWindowAttribute, DWMWA_CLOAKED};
 use windows::Win32::System::Registry::{
     RegCloseKey, RegEnumKeyExW, RegGetValueW, RegOpenKeyExW, HKEY, HKEY_CURRENT_USER, KEY_READ, RRF_RT_REG_SZ,
 };
@@ -10,7 +11,10 @@ use windows::Win32::System::Threading::{
     OpenProcess, TerminateProcess, WaitForSingleObject, PROCESS_SYNCHRONIZE, PROCESS_TERMINATE,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
-    EnumWindows, GetWindowThreadProcessId, PostMessageW, WM_CLOSE,
+    EnumWindows, GetClassNameW, GetSystemMetrics, GetWindow, GetWindowLongW, GetWindowRect,
+    GetWindowTextW, GetWindowThreadProcessId, IsIconic, IsWindowVisible, PostMessageW, GWL_EXSTYLE,
+    GWL_STYLE, GW_OWNER, SM_CXVIRTUALSCREEN, SM_CYVIRTUALSCREEN, SM_XVIRTUALSCREEN,
+    SM_YVIRTUALSCREEN, WS_EX_TOOLWINDOW, WS_VISIBLE, WM_CLOSE,
 };
 
 #[derive(Clone, Debug)]
@@ -215,11 +219,124 @@ pub fn running() -> Vec<TrayApp> {
 pub fn open_or_focus(app: &TrayApp) {
     let wins = enumerate::list(std::process::id());
     let lower = app.exe.to_lowercase();
-    if let Some(w) = wins.iter().find(|w| w.path.to_lowercase() == lower) {
-        let _ = focus::activate(w.hwnd, 0);
+    let selected = wins.iter().find(|w| w.path.to_lowercase() == lower);
+    if crate::log::tray_diagnostics_enabled() {
+        log_open_diagnostics(app, selected.map(|w| w.hwnd));
+    }
+    if let Some(w) = selected {
+        let activated = focus::activate(w.hwnd, 0);
+        if crate::log::tray_diagnostics_enabled() {
+            let hwnd = HWND(w.hwnd as *mut _);
+            // SAFETY: The HWND was selected from the just-completed top-level window enumeration.
+            let visible_after = unsafe { IsWindowVisible(hwnd).as_bool() };
+            // SAFETY: The HWND was selected from the just-completed top-level window enumeration.
+            let minimized_after = unsafe { IsIconic(hwnd).as_bool() };
+            crate::log::tray_line(&format!(
+                "result action=activate hwnd={:#x} activated={activated} visible_after={visible_after} minimized_after={minimized_after}",
+                w.hwnd,
+            ));
+        }
         return;
     }
     launch::open(&app.exe);
+    if crate::log::tray_diagnostics_enabled() {
+        crate::log::tray_line(&format!("result action=launch_open_requested exe={:?} call_return=void_no_success_status", app.exe));
+    }
+}
+
+struct OpenDiagCtx {
+    pids: HashSet<u32>,
+    count: usize,
+}
+
+unsafe extern "system" fn open_diag_window(hwnd: HWND, lp: LPARAM) -> BOOL {
+    // SAFETY: `lp` points to `OpenDiagCtx`, which lives through this synchronous EnumWindows call.
+    let ctx = &mut *(lp.0 as *mut OpenDiagCtx);
+    let mut pid = 0u32;
+    // SAFETY: `hwnd` is supplied by EnumWindows and is valid for this callback.
+    GetWindowThreadProcessId(hwnd, Some(&mut pid));
+    if !ctx.pids.contains(&pid) {
+        return BOOL(1);
+    }
+    let mut class_buf = [0u16; 128];
+    let mut title_buf = [0u16; 512];
+    // SAFETY: The output buffers are writable and sized for the documented Win32 calls.
+    let class_len = GetClassNameW(hwnd, &mut class_buf);
+    // SAFETY: The output buffers are writable and sized for the documented Win32 calls.
+    let title_len = GetWindowTextW(hwnd, &mut title_buf);
+    let class = String::from_utf16_lossy(&class_buf[..class_len.max(0) as usize]);
+    let title = String::from_utf16_lossy(&title_buf[..title_len.max(0) as usize]);
+    // SAFETY: `hwnd` is a top-level HWND supplied by EnumWindows.
+    let style = GetWindowLongW(hwnd, GWL_STYLE) as u32;
+    // SAFETY: `hwnd` is a top-level HWND supplied by EnumWindows.
+    let ex_style = GetWindowLongW(hwnd, GWL_EXSTYLE) as u32;
+    // SAFETY: `hwnd` is a top-level HWND supplied by EnumWindows.
+    let visible = IsWindowVisible(hwnd).as_bool();
+    // SAFETY: `hwnd` is a top-level HWND supplied by EnumWindows.
+    let minimized = IsIconic(hwnd).as_bool();
+    // SAFETY: `hwnd` is a top-level HWND supplied by EnumWindows.
+    let owner = GetWindow(hwnd, GW_OWNER).map(|h| h.0 as isize).unwrap_or(0);
+    let mut rect = RECT::default();
+    // SAFETY: `rect` is a writable output buffer and `hwnd` came from EnumWindows.
+    let rect_ok = GetWindowRect(hwnd, &mut rect).is_ok();
+    let mut cloaked = 0u32;
+    // SAFETY: `cloaked` is the correctly sized output buffer for DWMWA_CLOAKED.
+    let cloak_query_ok = DwmGetWindowAttribute(
+        hwnd,
+        DWMWA_CLOAKED,
+        &mut cloaked as *mut u32 as *mut _,
+        std::mem::size_of::<u32>() as u32,
+    )
+    .is_ok();
+    // SAFETY: GetSystemMetrics performs read-only system queries for virtual desktop bounds.
+    let (vx, vy, vw, vh) = unsafe {
+        (
+            GetSystemMetrics(SM_XVIRTUALSCREEN),
+            GetSystemMetrics(SM_YVIRTUALSCREEN),
+            GetSystemMetrics(SM_CXVIRTUALSCREEN),
+            GetSystemMetrics(SM_CYVIRTUALSCREEN),
+        )
+    };
+    let offscreen = rect_ok
+        && (rect.right <= vx
+            || rect.bottom <= vy
+            || rect.left >= vx.saturating_add(vw)
+            || rect.top >= vy.saturating_add(vh));
+    ctx.count += 1;
+    crate::log::tray_line(&format!(
+        "window pid={pid} hwnd={:#x} class={:?} title={:?} rect={} style={:#x} exstyle={:#x} visible={} WS_VISIBLE={} WS_EX_TOOLWINDOW={} owner={:#x} cloaked={} cloak_query_ok={} offscreen={} minimized={}",
+        hwnd.0 as isize,
+        class,
+        title,
+        if rect_ok { format!("{},{},{},{}", rect.left, rect.top, rect.right, rect.bottom) } else { "unknown".into() },
+        style,
+        ex_style,
+        visible,
+        style & WS_VISIBLE.0 != 0,
+        ex_style & WS_EX_TOOLWINDOW.0 != 0,
+        owner,
+        cloaked != 0,
+        cloak_query_ok,
+        offscreen,
+        minimized,
+    ));
+    BOOL(1)
+}
+
+fn log_open_diagnostics(app: &TrayApp, selected: Option<isize>) {
+    crate::log::tray_line(&format!(
+        "open exe={:?} target_pids={:?} selected={} selected_reason={}",
+        app.exe,
+        app.pids,
+        selected.map(|h| format!("{h:#x}")).unwrap_or_else(|| "none".into()),
+        if selected.is_some() { "first_enumerate_list_path_match" } else { "no_enumerate_list_path_match" },
+    ));
+    let mut ctx = OpenDiagCtx { pids: app.pids.iter().copied().collect(), count: 0 };
+    // SAFETY: The callback only reads HWND metadata and writes `ctx`; EnumWindows runs synchronously.
+    unsafe {
+        let _ = EnumWindows(Some(open_diag_window), LPARAM(&mut ctx as *mut OpenDiagCtx as isize));
+    }
+    crate::log::tray_line(&format!("windows_summary target_pids={:?} top_level_count={}", app.pids, ctx.count));
 }
 
 pub fn quit(app: &TrayApp) {
