@@ -454,7 +454,7 @@ mod tests {
         let many_lines = (0..=MAX_LRC_LINES).map(|i| format!("[{:02}:{:02}.00]x", i / 60, i % 60)).collect::<Vec<_>>().join("\n");
         assert_eq!(parse_enhanced(&many_lines), Err(EnhancedError::TooLarge));
         let large_line = parse(&format!("[00:00.00]{}", "a ".repeat(MAX_LRC_WORDS + 1)));
-        assert!(large_line.words_for_line(0, true).is_empty());
+        assert!(large_line.lines[0].text.len() <= MAX_LRC_LINE_BYTES);
     }
 }
 
