@@ -58,19 +58,7 @@ fn save_to_dialog(owner: HWND, bytes: &[u8], name: &str) {
 
 fn open_bundle(owner: HWND, title: &'static str) -> Option<Vec<u8>> {
     let path = pick::open_file(crate::prefs::tr(title), &[("ARCHYT bundle", "*.archyt")])?;
-    let read = (|| -> std::io::Result<Vec<u8>> {
-        let file = fs::File::open(path)?;
-        let mut bytes = Vec::new();
-        file.take((bundle::MAX_BUNDLE_BYTES + 1) as u64)
-            .read_to_end(&mut bytes)?;
-        if bytes.len() > bundle::MAX_BUNDLE_BYTES {
-            return Err(std::io::Error::new(
-                std::io::ErrorKind::InvalidData,
-                BundleError::TooLarge,
-            ));
-        }
-        Ok(bytes)
-    })();
+    let read = crate::bundle_io::read_file(path);
     match read {
         Ok(bytes) => Some(bytes),
         Err(error) => {

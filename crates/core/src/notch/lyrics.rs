@@ -444,7 +444,7 @@ mod tests {
         assert_eq!(strip_word_stamps("<bad<00:01.00>teks>"), "<bad<00:01.00>teks>");
         assert_eq!(strip_word_stamps("teks <rusak"), "teks <rusak");
         assert_eq!(strip_word_stamps(""), "");
-        assert_eq!(strip_word_stamps("Ã©<00:01.00>ç•Œ"), "Ã©ç•Œ");
+        assert_eq!(strip_word_stamps("é<00:01.00>界"), "é界");
     }
 
     #[test]

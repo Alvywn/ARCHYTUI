@@ -188,7 +188,7 @@ pub fn import(owner: HWND) {
     ) else {
         return;
     };
-    let bytes = match fs::read(path) {
+    let bytes = match crate::bundle_io::read_file(path) {
         Ok(bytes) => bytes,
         Err(e) => {
             let text = crate::prefs::tr("File tidak dapat dibaca: {error}")

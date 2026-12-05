@@ -2,6 +2,7 @@
 
 mod controlcenter;
 mod appearance_bundle;
+mod bundle_io;
 mod dock;
 mod fx;
 mod hud;
