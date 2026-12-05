@@ -1,4 +1,4 @@
-#[derive(Clone, Debug, PartialEq, Eq)]
+﻿#[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Line {
     pub at_ms: i64,
     pub text: String,
@@ -20,6 +20,7 @@ pub enum EnhancedError {
 }
 
 pub const MAX_LRC_BYTES: u64 = 1024 * 1024;
+pub const MAX_LRC_LINE_BYTES: usize = 4 * 1024;
 pub const MAX_LRC_LINES: usize = 10_000;
 pub const MAX_LRC_WORDS: usize = 50_000;
 
@@ -70,20 +71,20 @@ fn enhanced_word_stamp(tag: &str) -> Option<i64> {
 
 fn strip_word_stamps(s: &str) -> String {
     let mut out = String::with_capacity(s.len());
-    let mut rest = s;
-    while let Some(i) = rest.find('<') {
-        match rest[i + 1..].find('>') {
-            Some(j) if stamp(&rest[i + 1..i + 1 + j]).is_some() => {
-                out.push_str(&rest[..i]);
-                rest = &rest[i + 2 + j..];
-            }
-            _ => {
-                out.push_str(&rest[..=i]);
-                rest = &rest[i + 1..];
-            }
-        }
+    let mut cursor = 0;
+    while let Some(rel) = s[cursor..].find('<') {
+        let open = cursor + rel;
+        out.push_str(&s[cursor..open]);
+        let Some(close_rel) = s[open + 1..].find('>') else {
+            out.push_str(&s[open..]);
+            cursor = s.len();
+            break;
+        };
+        let close = open + 1 + close_rel;
+        if stamp(&s[open + 1..close]).is_some() { cursor = close + 1; }
+        else { out.push_str(&s[open..=close]); cursor = close + 1; }
     }
-    out.push_str(rest);
+    if cursor < s.len() { out.push_str(&s[cursor..]); }
     out.split_whitespace().collect::<Vec<_>>().join(" ")
 }
 
@@ -92,7 +93,10 @@ pub fn parse(src: &str) -> Lyrics {
     let mut offset = 0i64;
     let mut timed: Vec<Line> = Vec::new();
     let mut plain: Vec<String> = Vec::new();
-    for raw in src.trim_start_matches('\u{feff}').lines() {
+    for raw in src.trim_start_matches('\u{feff}').lines().take(MAX_LRC_LINES) {
+        let mut end = raw.len().min(MAX_LRC_LINE_BYTES);
+        while !raw.is_char_boundary(end) { end -= 1; }
+        let raw = &raw[..end];
         let mut rest = raw.trim();
         let mut stamps = Vec::new();
         let mut meta = false;
@@ -431,6 +435,19 @@ mod tests {
     }
 
     #[test]
+    fn plain_lrc_handles_malformed_stamp_patterns_and_bounds_lines() {
+        for input in ["<".repeat(1024 * 1024 - 10), "<>".repeat(512 * 1024 - 5)] {
+            let parsed = parse(&format!("[00:01.00]{input}"));
+            assert_eq!(parsed.lines.len(), 1);
+            assert!(parsed.lines[0].text.len() <= MAX_LRC_LINE_BYTES);
+        }
+        assert_eq!(strip_word_stamps("<bad<00:01.00>teks>"), "<bad<00:01.00>teks>");
+        assert_eq!(strip_word_stamps("teks <rusak"), "teks <rusak");
+        assert_eq!(strip_word_stamps(""), "");
+        assert_eq!(strip_word_stamps("Ã©<00:01.00>ç•Œ"), "Ã©ç•Œ");
+    }
+
+    #[test]
     fn enhanced_parser_bounds_word_and_line_counts() {
         let many_words = format!("[00:00.00]<00:00.01>{}", "a ".repeat(MAX_LRC_WORDS + 1));
         assert_eq!(parse_enhanced(&many_words), Err(EnhancedError::TooLarge));
@@ -440,3 +457,5 @@ mod tests {
         assert!(large_line.words_for_line(0, true).is_empty());
     }
 }
+
+
