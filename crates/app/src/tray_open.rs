@@ -103,7 +103,17 @@ fn begin_fallback(hwnd: HWND, app: TrayApp, pids: Vec<u32>, reason: &str) {
     start_timer_or_log(hwnd, pending_open, VERIFY_FALLBACK_MS);
 }
 
+
+pub fn pause_for_game() {
+    if let Some(hwnd) = crate::mainwin::handle() {
+        let handles: Vec<_> = pending().lock().unwrap_or_else(|e| e.into_inner())
+            .drain().map(|(id, _)| id).collect();
+        crate::gamemode::timers(hwnd, &handles);
+    }
+}
+
 pub fn open_or_focus(app: &TrayApp) {
+    if crate::gamemode::is_active() { return; }
     let Some(hwnd) = crate::mainwin::handle() else {
         nacre_platform::log::tray_line("open_aborted reason=main_window_unavailable");
         return;

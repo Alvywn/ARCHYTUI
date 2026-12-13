@@ -97,3 +97,29 @@ Dokumen ini mencatat perilaku pada checkout lokal. Kolom jeda dan lanjut berisi 
 | `cargo build --release` | Lulus. |
 
 Perubahan Langkah 1 hanya mencakup dokumen ini.
+
+## Implementasi Langkah 3
+
+Untuk uji integrasi sebelum Settings tersedia, mulai ARCHYT dengan `--game-mode` untuk kontrol manual atau `--game-mode-auto` untuk deteksi otomatis. Kedua flag hanya berlaku untuk sesi itu dan diabaikan oleh `--safe-mode`. Klik kiri ikon ARCHYT di tray untuk mengaktifkan atau menonaktifkan lewat override manual. Jika tray tersembunyi saat Mode Game aktif, menjalankan ARCHYT lagi memberi sinyal ke instance aktif untuk keluar dari Mode Game. Menu tray dapat mengembalikan deteksi Auto setelah override dihentikan.
+
+- `crates/app/src/gamemode.rs` menyimpan controller pada thread UI. Registrasi komponen memakai nama stabil dan pasangan callback. Pause berjalan sesuai urutan registrasi, resume dalam urutan terbalik, dan komponen yang baru mendaftar ketika mode aktif langsung dijeda. `main.rs` dan `mainwin.rs` menghubungkan controller ke startup, message loop, tray, perubahan monitor, dan shutdown.
+- `crates/platform/src/gamemode.rs` membaca status notifikasi Shell. Pada sinyal eksklusif D3D, `wins/overlap.rs` memeriksa metadata jendela foreground dan rect monitor. Probe tidak membuka handle proses. Pengendali Auto menggunakan satu timer 1 detik karena WinEvent tracker dilepas saat aktif. Mode manual tidak memasang timer pendeteksi.
+- Rail, Visor, Deck, widget, HUD, Scene, FX, hot corners, dan popup ARCHYT berhenti menerima pemicu yang bisa memulai animasi atau aksi baru. Timer pemilik dihentikan dan callback resume menghidupkan kembali polling sesuai fungsi komponennya. Jalur penutupan popup tetap memakai `POPUP`/`NOTIFY`. Hook keyboard/mouse, hotkey, WinEvent tracker, enforcer Explorer, dan clipboard listener dilepas lewat lifecycle masing-masing. Reservasi appbar dan marker takeover dipertahankan selama mode aktif.
+- Polling widget, pemeriksaan update, pemindaian unduhan, dan permintaan lirik/cuaca baru ditahan. Pemeriksaan lirik dan cuaca yang sedang menunggu operasi HTTP dapat membatalkan operasi secara kooperatif. Scan proses unduhan dan pekerja peluncuran/penutupan aplikasi memakai penjagaan bersama, sehingga pengendali dapat menunda masuk bila kerja sebelumnya masih berlangsung. WMI memakai subscription yang bisa dibatalkan dari worker pada sesi opt-in, lalu menunggu sinyal resume. Sesi biasa tetap memakai query WMI sinkron.
+- Entry ditunda selama ada transaksi yang berisiko kehilangan data atau mengubah jendela eksternal, seperti jendela Scene yang terparkir, pembukaan FX, transfer Send, konfirmasi atau pemasangan update, dan dialog edit. Pada mode Auto kondisi ini diperiksa lagi pada sampel berikutnya. Pada mode manual, klik tray lagi setelah transaksi selesai bila permintaan pertama belum bisa masuk. Borderless yang tidak menghasilkan sinyal eksklusif memakai jalur manual.
+- Saat shutdown, timer controller dilepas tanpa menjalankan resume. Panic saat aktif meminta thread UI menutup instance jika proses masih berjalan, lalu memakai pemulihan shell yang sudah ada. Guard takeover tetap menunggu proses ARCHYT. Cakupan marker dan jalur `archyt-guard --restore` diperiksa dari kode, termasuk konfigurasi tanpa takeover. Efek nyata pada taskbar, ikon desktop dan jendela terparkir perlu diuji manual.
+
+### Risiko dan verifikasi manual
+
+- Periksa pelepasan dan pendaftaran ulang hook/hotkey, konflik hotkey, klik di luar popup, interaksi Hot Corners, dan pemulihan widget pada satu dan dua monitor.
+- Jalankan checklist fullscreen eksklusif, browser F11, borderless manual, Alt+Tab, sleep/resume, game crash, panic worker, penghentian paksa ARCHYT dan pemulihan guard. Ukur CPU idle di Task Manager pada konfigurasi sama. Uji juga apakah provider WMI yang dipakai perangkat menerima subscription async.
+- Polling reguler dijeda, tetapi cleanup yang sudah berjalan, seperti pembatalan COM, dapat selesai setelah transisi. Langganan audio/media yang pasif dan waiter instance tunggal tetap ada. Tidak ada pengukuran Windows interaktif atau verifikasi kompatibilitas anti-cheat pada langkah ini.
+
+### Hasil otomatis Langkah 3
+
+| Perintah | Hasil |
+|---|---|
+| `cargo check --workspace` | Lulus. |
+| `cargo test --workspace` | 318 lulus, 2 diabaikan, 0 gagal. Tes registrasi komponen memeriksa duplikat, jeda idempoten dan urutan resume. |
+| `cargo clippy --workspace --all-targets` | Lulus. Jumlah peringatan per target sama dengan baseline Langkah 2. |
+| `cargo build --release` | Lulus. |

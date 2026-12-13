@@ -78,6 +78,7 @@ pub fn close_elevated_pids(pids: Vec<u32>, force: bool) {
         return;
     }
     let _ = std::thread::Builder::new().name("archyt-close".into()).spawn(move || unsafe {
+        let Some(_permit) = crate::gamemode::background_section() else { return };
         let mut args = String::new();
         if force {
             args.push_str("/F ");
@@ -121,6 +122,7 @@ pub fn request_close(hwnd: isize) {
             if elevated && pid != 0 {
                 crate::log::line("close", &format!("WM_CLOSE ditolak UIPI hwnd={hwnd} pid={pid}, menutup proses admin"));
                 let _ = std::thread::Builder::new().name("archyt-close-uipi".into()).spawn(move || {
+                    let Some(_permit) = crate::gamemode::background_section() else { return };
                     if let Some(exe) = super::enumerate::exe_path_of_pid(pid) {
                         if crate::launch::try_stop_skip_uac_task(&exe) {
                             std::thread::sleep(std::time::Duration::from_millis(150));

@@ -112,6 +112,10 @@ pub fn save_local_folder(config_dir: &Path, path: &Path) -> std::io::Result<Path
 fn finish(status: impl Fn() -> Option<i32>, cancel: impl Fn(), limit: Duration) -> bool {
     let start = Instant::now();
     loop {
+        if crate::gamemode::background_paused() {
+            cancel();
+            return false;
+        }
         match status() {
             Some(1) => return true,
             Some(0) => {}
@@ -126,6 +130,7 @@ fn finish(status: impl Fn() -> Option<i32>, cancel: impl Fn(), limit: Duration) 
 }
 
 fn http_get(url: &str) -> Option<(i32, String)> {
+    if crate::gamemode::background_paused() { return None; }
     let client = HttpClient::new().ok()?;
     if let Ok(h) = client.DefaultRequestHeaders() {
         if let Ok(ua) = h.UserAgent() {
@@ -263,11 +268,12 @@ pub fn spawn(dir: PathBuf, notify: impl Fn() + Send + 'static) -> Lyrics {
             while let Ok(newer) = req_rx.try_recv() {
                 req = newer;
             }
-        let a = lookup(&dir, &req);
+            if crate::gamemode::background_paused() { continue; }
+            let a = lookup(&dir, &req);
             if ans_tx.send(a).is_err() {
                 break;
             }
-            notify();
+            if !crate::gamemode::background_paused() { notify(); }
         }
         if com {
             unsafe { windows::Win32::System::Com::CoUninitialize() };

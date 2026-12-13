@@ -301,6 +301,34 @@ fn eval_window(
     }
 }
 
+
+/// Geometry-only probe. Does not enumerate windows or open a process handle.
+pub fn foreground_fullscreen() -> bool {
+    use windows::Win32::Graphics::Gdi::{GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONULL};
+    use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
+
+    // SAFETY: The foreground window and its monitor are borrowed handles. GetMonitorInfoW
+    // receives initialized writable storage of the required size.
+    let (window, bounds) = unsafe {
+        let window = GetForegroundWindow();
+        if window.0.is_null() {
+            return false;
+        }
+        let monitor = MonitorFromWindow(window, MONITOR_DEFAULTTONULL);
+        let mut info = MONITORINFO {
+            cbSize: std::mem::size_of::<MONITORINFO>() as u32,
+            ..Default::default()
+        };
+        if monitor.0.is_null() || !GetMonitorInfoW(monitor, &mut info).as_bool() {
+            return false;
+        }
+        let r = info.rcMonitor;
+        (window, MonitorRect { left: r.left, top: r.top, right: r.right, bottom: r.bottom })
+    };
+    eval_window(window, std::process::id(), (0, 0, 0, 0), bounds)
+        .is_some_and(|result| result.fullscreen)
+}
+
 pub fn evaluate(
     fg: isize,
     own_pid: u32,

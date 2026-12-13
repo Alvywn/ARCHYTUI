@@ -43,6 +43,13 @@ pub struct Media {
     pub snapshots: Receiver<Snapshot>,
 }
 
+
+fn request_refresh(sender: &Sender<Command>) {
+    if !crate::gamemode::background_paused() {
+        let _ = sender.send(Command::Refresh);
+    }
+}
+
 fn read_art(r: Option<IRandomAccessStreamReference>) -> Option<Vec<u8>> {
     let stream = r?.OpenReadAsync().ok()?.join().ok()?;
     let reader = DataReader::CreateDataReader(&stream).ok()?;
@@ -107,17 +114,17 @@ impl Subscriptions {
         let t1 = tx.clone();
         let a = s.MediaPropertiesChanged(&TypedEventHandler::<_, MediaPropertiesChangedEventArgs>::new(move |_, _| {
             PROPS_DIRTY.store(true, std::sync::atomic::Ordering::Relaxed);
-            let _ = t1.send(Command::Refresh);
+            request_refresh(&t1);
             Ok(())
         }));
         let t2 = tx.clone();
         let b = s.PlaybackInfoChanged(&TypedEventHandler::<_, PlaybackInfoChangedEventArgs>::new(move |_, _| {
-            let _ = t2.send(Command::Refresh);
+            request_refresh(&t2);
             Ok(())
         }));
         let t3 = tx.clone();
         let c = s.TimelinePropertiesChanged(&TypedEventHandler::<_, TimelinePropertiesChangedEventArgs>::new(move |_, _| {
-            let _ = t3.send(Command::Refresh);
+            request_refresh(&t3);
             Ok(())
         }));
         self.tokens = (a.unwrap_or(0), b.unwrap_or(0), c.unwrap_or(0));
@@ -141,12 +148,12 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
         };
         let t = tx_for_events.clone();
         let _ = manager.CurrentSessionChanged(&TypedEventHandler::<_, CurrentSessionChangedEventArgs>::new(move |_, _| {
-            let _ = t.send(Command::Refresh);
+            request_refresh(&t);
             Ok(())
         }));
         let t = tx_for_events.clone();
         let _ = manager.SessionsChanged(&TypedEventHandler::<_, SessionsChangedEventArgs>::new(move |_, _| {
-            let _ = t.send(Command::Refresh);
+            request_refresh(&t);
             Ok(())
         }));
 
@@ -155,6 +162,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
         let mut pending = true;
 
         loop {
+            crate::gamemode::wait_until_resumed();
             if pending {
                 pending = false;
                 let current = manager.GetCurrentSession().ok().or_else(|| {
@@ -174,7 +182,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
                         match cmd_rx.recv_timeout(Duration::from_millis(80)) {
                             Ok(Command::Refresh) => continue,
                             Ok(other) => {
-                                act(&manager, other);
+                                if !crate::gamemode::background_paused() { act(&manager, other); }
                                 break;
                             }
                             Err(RecvTimeoutError::Timeout) => break,
@@ -184,7 +192,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
                     pending = true;
                 }
                 Ok(other) => {
-                    act(&manager, other);
+                    if !crate::gamemode::background_paused() { act(&manager, other); }
                     std::thread::sleep(Duration::from_millis(120));
                     pending = true;
                 }

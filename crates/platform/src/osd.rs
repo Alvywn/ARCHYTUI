@@ -1,6 +1,4 @@
 use serde::Deserialize;
-use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
 use windows::core::{w, BOOL, PCSTR};
 use windows::Win32::Foundation::{HWND, LPARAM};
 use windows::Win32::System::Registry::{RegGetValueW, HKEY_CURRENT_USER, RRF_RT_REG_DWORD};
@@ -8,7 +6,6 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{GetKeyState, VK_CAPITAL, VK_NU
 use windows::Win32::UI::WindowsAndMessaging::{
     EnumWindows, FindWindowA, GetWindowTextW, GetWindowThreadProcessId, IsWindowVisible, ShowWindow, SW_HIDE,
 };
-use wmi::{COMLibrary, WMIConnection};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Event {
@@ -115,36 +112,19 @@ fn decode_ip3(d: &[u8]) -> Option<Event> {
     None
 }
 
-static STOP_WMI: AtomicBool = AtomicBool::new(false);
 
-pub fn stop_wmi() {
-    STOP_WMI.store(true, Ordering::Release);
-}
+static WATCH: crate::wmi_watch::WatchControl = crate::wmi_watch::WatchControl::new();
+
+pub fn stop_wmi() { WATCH.stop(); }
+
+pub fn set_wmi_paused(paused: bool) { WATCH.pause(paused); }
 
 pub fn watch_wmi(on_event: impl Fn(Event) + Send + 'static) {
-    STOP_WMI.store(false, Ordering::Release);
     let _ = std::thread::Builder::new().name("archyt-osd-wmi".into()).spawn(move || {
-        let Ok(com) = COMLibrary::new() else { return };
-        while !STOP_WMI.load(Ordering::Acquire) {
-            if let Ok(con) = WMIConnection::with_namespace_path("root\\WMI", com) {
-                if let Ok(events) = con.raw_notification::<Ip3WmiEvent>("SELECT * FROM IP3_WMIEvent") {
-                    for ev in events {
-                        if STOP_WMI.load(Ordering::Acquire) {
-                            return;
-                        }
-                        let Ok(ev) = ev else { break };
-                        if let Some(parsed) = decode_ip3(&ev.event_detail) {
-                            on_event(parsed);
-                        }
-                    }
-                }
+        WATCH.run::<Ip3WmiEvent>("SELECT * FROM IP3_WMIEvent", |event| {
+            if let Some(parsed) = decode_ip3(&event.event_detail) {
+                on_event(parsed);
             }
-            for _ in 0..30 {
-                if STOP_WMI.load(Ordering::Acquire) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
+        });
     });
 }

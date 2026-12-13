@@ -273,6 +273,25 @@ pub fn init(host: &Host) -> windows_core::Result<()> {
     Ok(())
 }
 
+
+pub fn game_busy() -> bool {
+    OPEN_PARKED.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+        || with_fx(|fx| fx.opening.is_some() || fx.pending_restore.is_some()).unwrap_or(false)
+}
+
+pub fn pause_for_game() {
+    with_fx(|fx| {
+        crate::gamemode::timers(fx.hwnd, &[T_CAPTURE, T_REFRESH, T_HIDE, T_RESTORE, T_SHADOW, T_SHADOW_WATCH, T_OPEN_POLL, T_OPEN_END, T_OPEN_SAFE]);
+        fx.snap = None;
+        fx.hide_overlay();
+        fx.hide_shadow();
+    });
+}
+
+pub fn resume_after_game() {
+    with_fx(|fx| fx.apply_prefs());
+}
+
 pub fn restore_all() {
     release_parked("restore_all");
     let list: Vec<isize> = std::mem::take(&mut *FLAGGED.lock().unwrap_or_else(|e| e.into_inner()));
@@ -353,6 +372,7 @@ fn eligible(h: isize) -> bool {
 }
 
 pub fn restore(target: isize, icon: (i32, i32, i32, i32), dock: isize) -> bool {
+    if crate::gamemode::is_active() { return false; }
     if !enabled() || !min_anim_on() {
         return false;
     }

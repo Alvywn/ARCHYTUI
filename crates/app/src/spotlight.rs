@@ -336,6 +336,50 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
             Some(hi),
             None,
         )?;
+        let h = hwnd.0 as isize;
+        CTL.with(|c| {
+            *c.borrow_mut() = Some(Ctl {
+                hwnd,
+                comp: comp.clone(),
+            })
+        });
+        resume_after_game();
+        prefs::listen(hwnd);
+        let settings = prefs::get();
+        clipboard::set_enabled(settings.clipboard_history);
+        clipboard::set_images_enabled(settings.clipboard_images);
+        if settings.clipboard_save_pins {
+            clipboard::load_pins(&paths::config_dir().join("clipboard-pins.txt"));
+        }
+        apps::refresh(move || {
+            let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APPS, WPARAM(0), LPARAM(0));
+        });
+    }
+    Ok(())
+}
+
+
+pub fn pause_for_game() {
+    shutdown();
+    if let Some(spot) = SPOT.with(|slot| slot.borrow_mut().take()) {
+        CLOSING.with(|slot| {
+            finish_closing();
+            *slot.borrow_mut() = Some(spot);
+        });
+    }
+    finish_closing();
+    CTL.with(|c| {
+        if let Some(ctl) = c.borrow().as_ref() {
+            crate::gamemode::timers(ctl.hwnd, &[T_FINISH]);
+        }
+    });
+}
+
+pub fn resume_after_game() {
+    CTL.with(|c| {
+        let Some(hwnd) = c.borrow().as_ref().map(|ctl| ctl.hwnd) else { return };
+        // SAFETY: hwnd is the live Spotlight controller owned by this UI thread.
+        unsafe {
         if RegisterHotKey(
             Some(hwnd),
             HOTKEY_ID,
@@ -362,25 +406,8 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
                 "Ctrl+Shift+Space dipakai program lain; hot key Apps tidak aktif",
             );
         }
-        let h = hwnd.0 as isize;
-        CTL.with(|c| {
-            *c.borrow_mut() = Some(Ctl {
-                hwnd,
-                comp: comp.clone(),
-            })
-        });
-        prefs::listen(hwnd);
-        let settings = prefs::get();
-        clipboard::set_enabled(settings.clipboard_history);
-        clipboard::set_images_enabled(settings.clipboard_images);
-        if settings.clipboard_save_pins {
-            clipboard::load_pins(&paths::config_dir().join("clipboard-pins.txt"));
         }
-        apps::refresh(move || {
-            let _ = PostMessageW(Some(HWND(h as *mut _)), WM_APPS, WPARAM(0), LPARAM(0));
-        });
-    }
-    Ok(())
+    });
 }
 
 pub fn shutdown() {

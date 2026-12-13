@@ -233,6 +233,29 @@ pub fn is_open() -> bool {
     with(|c| c.panel.is_some() && !c.closing).unwrap_or(false)
 }
 
+
+
+pub fn game_busy() -> bool {
+    with(|cc| cc.pending_remove.is_some()).unwrap_or(false)
+}
+
+pub fn pause_for_game() {
+    with(|cc| {
+
+        if let Some(panel) = &cc.panel {
+            nacre_platform::input::end_dismiss(panel.popup.hwnd.0 as isize);
+        }
+        if let Some(gallery) = cc.gallery.take() {
+            // SAFETY: This gallery HWND is owned by the Quick Panel on the UI thread.
+            unsafe { let _ = DestroyWindow(gallery.popup.hwnd); }
+        }
+        cc.intro_items.clear();
+        cc.finish_close();
+        crate::gamemode::timers(cc.ctl, &[T_INTRO, T_REMOVE]);
+        cc.radios = None;
+    });
+}
+
 pub fn close() {
     with(|c| c.close());
 }

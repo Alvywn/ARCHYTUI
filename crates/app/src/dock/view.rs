@@ -173,7 +173,7 @@ impl View {
         Ok(())
     }
 
-    fn stop_animations(&self) {
+    pub(super) fn stop_animations(&self) {
         for p in ["Offset.X", "Offset.Y", "Scale.X", "Scale.Y"] {
             let _ = self.node.StopAnimation(&HSTRING::from(p));
         }

@@ -5,6 +5,7 @@ mod appearance_bundle;
 mod bundle_io;
 mod dock;
 mod fx;
+mod gamemode;
 mod hud;
 mod prefs;
 mod recovery;
@@ -67,6 +68,8 @@ struct Args {
     safe_mode: bool,
     debug_smart: bool,
     debug_tray: bool,
+    game_mode: bool,
+    game_mode_auto: bool,
 }
 
 fn flag_value(v: &[String], name: &str) -> Option<String> {
@@ -99,7 +102,39 @@ fn parse_args() -> Args {
         safe_mode: v.iter().any(|a| a == "--safe-mode"),
         debug_smart: v.iter().any(|a| a == "--debug-smart"),
         debug_tray: v.iter().any(|a| a == "--debug-tray"),
+        game_mode: v.iter().any(|a| a == "--game-mode"),
+        game_mode_auto: v.iter().any(|a| a == "--game-mode-auto"),
     }
+}
+
+
+fn register_game_components() {
+    use gamemode::register;
+
+    register("deferred display and settings", || {}, mainwin::resume_after_game);
+    register("dismiss", || nacre_platform::input::set_suspended(true), || nacre_platform::input::set_suspended(false));
+    register("shortcuts", macshortcuts::shutdown, macshortcuts::resume_after_game);
+    register("spotlight", spotlight::pause_for_game, spotlight::resume_after_game);
+    register("mission", mission::pause_for_game, mission::resume_after_game);
+    register("start", startmenu::pause_for_game, startmenu::resume_after_game);
+    register("switcher", switcher::pause_for_game, switcher::resume_after_game);
+    register("hot corners", hotcorners::pause_for_game, hotcorners::raise);
+    register("flyouts", || { controlcenter::pause_for_game(); netmenu::pause_for_game(); traymenu::hide(); }, || {});
+    register("tray", tray_open::pause_for_game, || {});
+    register("updates", updates::pause_for_game, updates::resume_after_game);
+    register("deck", dock::pause_for_game, dock::resume_after_game);
+    register("rail", menubar::pause_for_game, menubar::resume_after_game);
+    register("visor", notch::pause_for_game, notch::resume_after_game);
+    register("widgets", widgets::pause_for_game, widgets::resume_after_game);
+    register("hud", hud::pause_for_game, hud::resume_after_game);
+    register("key osd", keyosd::pause_for_game, keyosd::resume_after_game);
+    register("scene", stage::pause_for_game, stage::resume_after_game);
+    register("fx", fx::pause_for_game, fx::resume_after_game);
+    register("z-order", topmost::pause_for_game, topmost::request_raise);
+    register("clipboard", || nacre_platform::clipboard::set_suspended(true), || nacre_platform::clipboard::set_suspended(false));
+    register("window tracker", || nacre_platform::wins::tracker::set_suspended(true), || nacre_platform::wins::tracker::set_suspended(false));
+    register("Explorer enforcer", || taskbar::set_enforcer_paused(true), || taskbar::set_enforcer_paused(false));
+    register("WMI", || nacre_platform::gamemode::set_wmi_paused(true), || nacre_platform::gamemode::set_wmi_paused(false));
 }
 
 fn release_all(why: &str) {
@@ -130,7 +165,11 @@ impl Drop for ExitGuard {
 
 fn main() {
     let args = parse_args();
+
+    let game_enabled = !args.safe_mode && (args.game_mode || args.game_mode_auto);
+    if game_enabled { nacre_platform::gamemode::enable_pausable_wmi(); }
     nacre_platform::wins::tracker::set_enabled(!args.safe_mode);
+    nacre_platform::input::set_suspended(args.safe_mode);
     unsafe {
         let _ = SetProcessDpiAwarenessContext(DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2);
     }
@@ -153,6 +192,7 @@ fn main() {
 
     std::panic::set_hook(Box::new(|info| {
         log::line("panic", &info.to_string());
+        gamemode::request_exit_on_panic();
         release_all("panic");
     }));
     unsafe {
@@ -272,7 +312,7 @@ fn main() {
 
     smartdiag::snapshot("startup");
 
-    let _demo = if args.demo_surface && !args.safe_mode { demo_surface(&host).ok() } else { None };
+    let demo = if args.demo_surface && !args.safe_mode { demo_surface(&host).ok() } else { None };
 
     mainwin::TAKEOVER_ALLOWED.store(!args.safe_mode && !args.no_dock && !args.keep_taskbar, std::sync::atomic::Ordering::Relaxed);
     prefs::listen(main_hwnd);
@@ -283,13 +323,24 @@ fn main() {
         mainwin::set_taskbar_hidden(true);
     }
 
+
+    if game_enabled {
+
+        register_game_components();
+        if let Some((hwnd, _)) = &demo { gamemode::register_demo(*hwnd); }
+        gamemode::init(main_hwnd, args.game_mode_auto);
+    }
     unsafe {
         let mut msg = MSG::default();
         while GetMessageW(&mut msg, None, 0, 0).as_bool() {
+            if gamemode::suppress_message(&msg, main_hwnd) { continue; }
             let _ = TranslateMessage(&msg);
             DispatchMessageW(&msg);
         }
     }
+    gamemode::shutdown();
+    nacre_platform::wins::tracker::set_suspended(true);
+    nacre_platform::input::set_suspended(true);
     updates::shutdown();
     startmenu::shutdown();
     menubar::shutdown();
@@ -309,7 +360,7 @@ fn main() {
     std::process::exit(0);
 }
 
-fn demo_surface(host: &nacre_ui::host::Host) -> windows::core::Result<nacre_ui::host::Surface> {
+fn demo_surface(host: &nacre_ui::host::Host) -> windows::core::Result<(windows::Win32::Foundation::HWND, nacre_ui::host::Surface)> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("NacreDemo");
@@ -333,6 +384,6 @@ fn demo_surface(host: &nacre_ui::host::Host) -> windows::core::Result<nacre_ui::
             &surface.root,
             nacre_ui::glass::GlassParams::light((w_ as f32, h_ as f32), 24.0),
         )?;
-        Ok(surface)
+        Ok((hwnd, surface))
     }
 }

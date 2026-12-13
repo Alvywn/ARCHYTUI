@@ -9,6 +9,7 @@ nacre-core.workspace = true
 windows-core.workspace = true
 serde = { version = "1.0.229", features = ["derive"] }
 wmi = "0.14"
+futures-core = "0.3"
 
 [dependencies.windows]
 workspace = true

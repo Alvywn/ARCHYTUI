@@ -108,6 +108,18 @@ fn ensure(comp: &Compositor) -> bool {
     true
 }
 
+
+pub fn pause_for_game() {
+    with(|net| {
+        if let Some(menu) = &net.menu { menu.hide(); }
+        net.open = None;
+        crate::gamemode::timers(net.hwnd, &[T_LIVE]);
+        net.scanner = None;
+        net.watcher = None;
+        net.radios = None;
+    });
+}
+
 pub fn close() {
     with(|n| n.close());
 }

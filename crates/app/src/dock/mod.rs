@@ -303,6 +303,46 @@ pub fn start_anchor() -> Option<(i32, i32, f32)> {
     .flatten()
 }
 
+
+pub fn pause_for_game() {
+    let h = DOCK_HWND.load(Ordering::Relaxed);
+    if h == 0 { return; }
+    with_dock(HWND(h as *mut _), |dock| {
+        for id in TIMER_WINDOWS..=TIMER_FOLLOW_MONITOR { kill(dock.hwnd, id); }
+        dock.hide_popups();
+        if let Some(menu) = &dock.menu { menu.hide(); }
+        dock.pending_menu = None;
+        dock.shown = false;
+        dock.grace = false;
+        dock.edge_armed = false;
+        dock.revealing = false;
+        dock.starting = false;
+        if let Some(strip) = &dock.strip { strip.set_visible(false); }
+
+        dock.tracking = false;
+        dock.hover = None;
+        for view in &dock.views { view.stop_animations(); }
+        let _ = dock.props.StopAnimation(&HSTRING::from("k"));
+        let _ = dock.stage.StopAnimation(&HSTRING::from("Offset.Y"));
+        crate::gamemode::hide(dock.hwnd);
+    });
+}
+
+pub fn resume_after_game() {
+    let h = DOCK_HWND.load(Ordering::Relaxed);
+    if h == 0 { return; }
+    with_dock(HWND(h as *mut _), |dock| {
+
+        dock.on_reconfigure();
+        dock.bind_expressions();
+        dock.apply(None, false);
+        dock.refresh_windows();
+        dock.update_visibility();
+        timer(dock.hwnd, TIMER_TRASH, TRASH_POLL_MS);
+        timer(dock.hwnd, TIMER_FOLLOW_MONITOR, 120);
+    });
+}
+
 pub fn sync_visibility() {
     let h = HWND(DOCK_HWND.load(Ordering::Relaxed) as *mut _);
     if !h.0.is_null() {
@@ -852,6 +892,7 @@ impl Dock {
     }
 
     fn update_visibility(&mut self) {
+        if crate::gamemode::is_active() { return; }
         let inputs = Inputs {
             overlapped: self.overlap.overlapped,
             interacting: self.interacting(),
@@ -888,6 +929,7 @@ impl Dock {
     }
 
     pub fn refresh_windows(&mut self) {
+        if crate::gamemode::is_active() { return; }
         let wins = enumerate::list(std::process::id());
         tracker::prune(focus::is_alive);
         let mut items = merge(&self.pins, &wins, &tracker::recent, &mut self.seen);

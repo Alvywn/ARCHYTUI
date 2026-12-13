@@ -18,6 +18,7 @@ pub struct Snapshot {
 fn finish(status: impl Fn() -> Option<i32>, cancel: impl Fn(), limit: Duration) -> bool {
     let start = Instant::now();
     loop {
+        if crate::gamemode::background_paused() { cancel(); return false; }
         match status() {
             Some(1) => return true,
             Some(0) => {}
@@ -32,6 +33,7 @@ fn finish(status: impl Fn() -> Option<i32>, cancel: impl Fn(), limit: Duration) 
 }
 
 pub fn fetch(latitude: f64, longitude: f64, fahrenheit: bool) -> Option<Snapshot> {
+    if crate::gamemode::background_paused() { return None; }
     if !nacre_core::widget_data::valid_coordinates(latitude, longitude) {
         return None;
     }

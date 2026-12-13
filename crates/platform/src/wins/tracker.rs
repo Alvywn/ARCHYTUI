@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::sync::atomic::{AtomicIsize, Ordering};
 use std::sync::{Mutex, MutexGuard};
 use windows::Win32::Foundation::HWND;
-use windows::Win32::UI::Accessibility::{SetWinEventHook, HWINEVENTHOOK};
+use windows::Win32::UI::Accessibility::{SetWinEventHook, UnhookWinEvent, HWINEVENTHOOK};
 use windows::Win32::UI::WindowsAndMessaging::{
     EVENT_OBJECT_CREATE, EVENT_OBJECT_DESTROY, EVENT_OBJECT_HIDE, EVENT_OBJECT_LOCATIONCHANGE, EVENT_OBJECT_SHOW, EVENT_OBJECT_UNCLOAKED,
     EVENT_SYSTEM_FOREGROUND, EVENT_SYSTEM_MINIMIZEEND, EVENT_SYSTEM_MINIMIZESTART, EVENT_SYSTEM_MOVESIZEEND,
@@ -12,7 +12,11 @@ use windows::Win32::UI::WindowsAndMessaging::{
 static FOCUS: Mutex<Option<HashMap<isize, i64>>> = Mutex::new(None);
 static CALLBACKS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
 static FX_CALLBACKS: Mutex<Vec<fn(u32, isize)>> = Mutex::new(Vec::new());
-static HOOKED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+thread_local! {
+    static HOOKS: std::cell::RefCell<Vec<HWINEVENTHOOK>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+static SUSPENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static ENABLED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(true);
 static EXTERNAL_FG: AtomicIsize = AtomicIsize::new(0);
 
@@ -59,7 +63,7 @@ unsafe extern "system" fn callback(
     _thread: u32,
     _time: u32,
 ) {
-    if hwnd.0.is_null() || id_object != 0 || id_child != 0 {
+    if SUSPENDED.load(Ordering::Acquire) || hwnd.0.is_null() || id_object != 0 || id_child != 0 {
         return;
     }
     if matches!(
@@ -116,10 +120,20 @@ pub fn install(on_change: fn()) {
             EXTERNAL_FG.store(fg.0 as isize, Ordering::Relaxed);
         }
     }
-    if HOOKED.swap(true, Ordering::Relaxed) {
+
+    start_hooks();
+}
+
+fn start_hooks() {
+    if !ENABLED.load(Ordering::Relaxed) || SUSPENDED.load(Ordering::Acquire) {
         return;
     }
-    for ev in [
+    HOOKS.with(|hooks| {
+        let mut hooks = hooks.borrow_mut();
+        if !hooks.is_empty() {
+            return;
+        }
+        for ev in [
         EVENT_OBJECT_CREATE,
         EVENT_OBJECT_DESTROY,
         EVENT_OBJECT_SHOW,
@@ -130,10 +144,41 @@ pub fn install(on_change: fn()) {
         EVENT_SYSTEM_MINIMIZESTART,
         EVENT_SYSTEM_MINIMIZEEND,
         EVENT_OBJECT_UNCLOAKED,
-    ] {
-        unsafe {
-            let _ = SetWinEventHook(ev, ev, None, Some(callback), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS);
+        ] {
+            // SAFETY: The callback uses the documented out-of-context calling convention and
+            // receives events on this UI thread. No module is injected into another process.
+            let hook = unsafe {
+                SetWinEventHook(ev, ev, None, Some(callback), 0, 0, WINEVENT_OUTOFCONTEXT | WINEVENT_SKIPOWNPROCESS)
+            };
+            if !hook.0.is_null() {
+                hooks.push(hook);
+            }
         }
+    });
+}
+
+/// Call on the UI thread that installed the hooks.
+pub fn set_suspended(suspended: bool) {
+    SUSPENDED.store(suspended, Ordering::Release);
+    if suspended {
+        HOOKS.with(|hooks| {
+            hooks.borrow_mut().retain(|&hook| {
+                // SAFETY: These handles were installed by this same UI thread.
+                !unsafe { UnhookWinEvent(hook) }.as_bool()
+            });
+        });
+        EXTERNAL_FG.store(0, Ordering::Relaxed);
+
+    } else {
+        // SAFETY: The query borrows only the current foreground HWND and writes to a local PID.
+        let foreground = unsafe {
+            let hwnd = GetForegroundWindow();
+            let mut pid = 0;
+            windows::Win32::UI::WindowsAndMessaging::GetWindowThreadProcessId(hwnd, Some(&mut pid));
+            if pid == 0 || pid == std::process::id() { 0 } else { hwnd.0 as isize }
+        };
+        EXTERNAL_FG.store(foreground, Ordering::Relaxed);
+        start_hooks();
     }
 }
 

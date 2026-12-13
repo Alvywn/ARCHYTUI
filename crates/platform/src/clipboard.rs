@@ -28,6 +28,7 @@ fn decode_bounded_utf16(buf: &[u16]) -> String {
 }
 
 static HISTORY: Mutex<Vec<Entry>> = Mutex::new(Vec::new());
+static SUSPENDED: AtomicBool = AtomicBool::new(false);
 static ENABLED: AtomicBool = AtomicBool::new(true);
 static IMAGES_ENABLED: AtomicBool = AtomicBool::new(false);
 static IMAGE_HISTORY: Mutex<Vec<ImageEntry>> = Mutex::new(Vec::new());
@@ -306,6 +307,7 @@ unsafe fn read_text(hwnd: HWND) -> Option<String> {
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_CLIPBOARDUPDATE {
+        if SUSPENDED.load(Ordering::Acquire) { return LRESULT(0); }
         if ENABLED.load(Ordering::Relaxed) {
             if let Some(t) = read_text(hwnd) {
                 push(&mut HISTORY.lock().unwrap(), &t, now_secs());
@@ -331,6 +333,22 @@ pub fn init() -> windows_core::Result<()> {
         HWND_LISTENER.store(hwnd.0 as isize, Ordering::Relaxed);
     }
     Ok(())
+}
+
+
+pub fn set_suspended(suspended: bool) {
+    if SUSPENDED.swap(suspended, Ordering::AcqRel) == suspended { return; }
+    let raw = HWND_LISTENER.load(Ordering::Relaxed);
+    if raw == 0 { return; }
+    // SAFETY: The HWND is the clipboard listener created on the calling UI thread.
+    unsafe {
+        let hwnd = HWND(raw as *mut _);
+        if suspended {
+            let _ = RemoveClipboardFormatListener(hwnd);
+        } else {
+            let _ = AddClipboardFormatListener(hwnd);
+        }
+    }
 }
 
 pub fn shutdown() {

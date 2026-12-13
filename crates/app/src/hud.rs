@@ -129,6 +129,38 @@ fn glyph_for(kind: Kind, level: f32, muted: bool) -> &'static str {
     }
 }
 
+
+pub fn pause_for_game() {
+    let raw = CTL.load(Ordering::Relaxed);
+    if raw == 0 { return; }
+    let hwnd = HWND(raw as *mut _);
+    // SAFETY: CTL references the live HUD controller on this UI thread. Only this
+    // controller uses its user-data pointer and window messages cannot reborrow
+    // the HUD during this operation while the visibility gate is set.
+    unsafe {
+        let hud = GetWindowLongPtrW(hwnd, GWLP_USERDATA) as *mut Hud;
+        if let Some(hud) = hud.as_mut() {
+            crate::gamemode::timers(hwnd, &[T_HIDE0, T_HIDE0 + 1, T_DWELL0, T_DWELL0 + 1, T_FIN0, T_FIN0 + 1, T_RECONF]);
+            hud.dragging = None;
+            for bar in &mut hud.bars {
+                bar.shown = false;
+                bar.edge = false;
+                bar.over = false;
+                bar.popup.hide();
+                if let Some(strip) = &bar.strip { strip.set_visible(false); }
+            }
+        }
+    }
+}
+
+pub fn resume_after_game() {
+    let raw = CTL.load(Ordering::Relaxed);
+    if raw != 0 {
+        // SAFETY: CTL is the HUD controller. A posted preference notification carries no pointer data.
+        unsafe { let _ = PostMessageW(Some(HWND(raw as *mut _)), crate::prefs::WM_PREFS, WPARAM(0), LPARAM(0)); }
+    }
+}
+
 impl Hud {
     pub fn create(host: &Host, glass: Option<Tier>) -> windows_core::Result<HWND> {
         unsafe {
@@ -604,6 +636,7 @@ impl Hud {
     }
 
     fn on_message(&mut self, m: u32, w: WPARAM, l: LPARAM) {
+        if crate::gamemode::is_active() { return; }
         match m {
             WM_VOLUME => {
                 if ENABLED.load(Ordering::Relaxed) {
@@ -705,8 +738,10 @@ impl Hud {
             crate::prefs::WM_PREFS => {
                 let p =
                     crate::prefs::glass((10.0, 10.0), 22.0 * self.dpi, crate::prefs::Role::Dark);
+
                 for b in self.bars.iter_mut() {
                     let _ = b.popup.panel.set_params(p);
+                    if let Some(strip) = &b.strip { strip.set_visible(true); }
                 }
             }
             _ => {}

@@ -1,4 +1,5 @@
 use crate::prefs;
+use std::sync::atomic::Ordering;
 use nacre_core::dock::ring::{next_in_ring, prev_in_ring};
 use nacre_platform::log;
 use nacre_platform::wins::{enumerate, focus, tracker};
@@ -73,7 +74,7 @@ pub fn quit_foreground_app() {
 
 fn register(hwnd: HWND) {
     unsafe {
-        let want = prefs::get().mac_shortcuts;
+        let want = !crate::gamemode::is_active() && prefs::get().mac_shortcuts;
         let have = REGISTERED.load(std::sync::atomic::Ordering::Relaxed);
         if want && !have {
             let mut ok = 0;
@@ -113,9 +114,17 @@ pub fn init() -> windows_core::Result<()> {
     Ok(())
 }
 
+
+pub fn resume_after_game() {
+    let hwnd = CTL.load(Ordering::Relaxed);
+    if hwnd != 0 {
+        register(HWND(hwnd as *mut _));
+    }
+}
+
 pub fn shutdown() {
     let h = CTL.load(std::sync::atomic::Ordering::Relaxed);
-    if h != 0 && REGISTERED.load(std::sync::atomic::Ordering::Relaxed) {
+    if h != 0 && REGISTERED.swap(false, Ordering::Relaxed) {
         unsafe {
             for id in [ID_NEXT, ID_PREV, ID_HIDE, ID_MIN, ID_QUIT] {
                 let _ = UnregisterHotKey(Some(HWND(h as *mut _)), id);

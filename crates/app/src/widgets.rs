@@ -466,6 +466,37 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
     Ok(())
 }
 
+
+pub fn game_busy() -> bool {
+    with(|mgr| mgr.drag.is_some()).unwrap_or(false)
+}
+
+pub fn pause_for_game() {
+    with(|mgr| {
+        crate::gamemode::timers(mgr.ctl, &[T_TICK, T_REMOVE, T_GCLOSE, T_SNAP]);
+        if let Some(menu) = &mgr.menu { menu.hide(); }
+        mgr.finish_snap();
+        mgr.finish_remove();
+        mgr.edit = false;
+        mgr.finish_close_gallery();
+        mgr.hide_slot();
+        for widget in &mgr.list { widget.popup.hide(); }
+
+        if mgr.weather_pending { mgr.weather_last_fetch = None; }
+        mgr.net_previous = None;
+        mgr.cpu_prev = None;
+    });
+}
+
+pub fn resume_after_game() {
+    with(|mgr| {
+        for widget in &mgr.list { widget.popup.show(); }
+        for i in 0..mgr.list.len() { mgr.paint(i); }
+        mgr.tick();
+        crate::gamemode::arm(mgr.ctl, T_TICK, 1_000);
+    });
+}
+
 pub fn open_gallery() {
     with(|m| m.open_gallery());
 }

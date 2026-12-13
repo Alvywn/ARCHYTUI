@@ -1,15 +1,16 @@
 use serde::{Deserialize, Serialize};
-use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
+use std::sync::atomic::{AtomicI32, Ordering};
 use std::sync::mpsc::{channel, Sender};
-use std::time::Duration;
 use wmi::{COMLibrary, WMIConnection};
 
 static LEVEL: AtomicI32 = AtomicI32::new(-1);
-static STOP_WMI: AtomicBool = AtomicBool::new(false);
+static WATCH: crate::wmi_watch::WatchControl = crate::wmi_watch::WatchControl::new();
 
 pub fn stop_wmi() {
-    STOP_WMI.store(true, Ordering::Release);
+    WATCH.stop();
 }
+
+pub fn set_wmi_paused(paused: bool) { WATCH.pause(paused); }
 
 pub fn latest() -> Option<u8> {
     let v = LEVEL.load(Ordering::Relaxed);
@@ -151,30 +152,12 @@ pub fn spawn(notify: impl Fn() + Send + Sync + 'static) -> Brightness {
         }
     });
 
-    STOP_WMI.store(false, Ordering::Release);
     let n2 = notify;
     let _ = std::thread::Builder::new().name("archyt-brightness-wmi".into()).spawn(move || {
-        let Ok(com) = COMLibrary::new() else { return };
-        while !STOP_WMI.load(Ordering::Acquire) {
-            if let Ok(con) = WMIConnection::with_namespace_path("root\\WMI", com) {
-                if let Ok(events) = con.raw_notification::<Event>("SELECT * FROM WmiMonitorBrightnessEvent") {
-                    for ev in events {
-                        if STOP_WMI.load(Ordering::Acquire) {
-                            return;
-                        }
-                        let Ok(ev) = ev else { break };
-                        LEVEL.store(ev.brightness.min(100) as i32, Ordering::Relaxed);
-                        n2();
-                    }
-                }
-            }
-            for _ in 0..30 {
-                if STOP_WMI.load(Ordering::Acquire) {
-                    return;
-                }
-                std::thread::sleep(Duration::from_millis(100));
-            }
-        }
+        WATCH.run::<Event>("SELECT * FROM WmiMonitorBrightnessEvent", |event| {
+            LEVEL.store(event.brightness.min(100) as i32, Ordering::Relaxed);
+            n2();
+        });
     });
     Brightness { commands: tx }
 }

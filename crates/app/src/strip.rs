@@ -99,7 +99,16 @@ impl Strip {
         }
     }
 
+
     pub fn set_visible(&self, on: bool) {
+        if !on && crate::gamemode::is_active() {
+            // SAFETY: GWLP_USERDATA is this strip's UI-thread-owned State, set in new
+            // and cleared on destruction. Reset before hiding to avoid a stale hover.
+            unsafe {
+                let state = GetWindowLongPtrW(self.hwnd, GWLP_USERDATA) as *mut State;
+                if let Some(state) = state.as_mut() { state.inside = false; }
+            }
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd, if on { SW_SHOWNOACTIVATE } else { SW_HIDE });
         }

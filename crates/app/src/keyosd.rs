@@ -110,6 +110,22 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
     Ok(())
 }
 
+
+pub fn pause_for_game() {
+    with(|osd| {
+        crate::gamemode::timers(osd.ctl, &[T_POLL, T_HIDE]);
+        osd.hide_pill();
+    });
+}
+
+pub fn resume_after_game() {
+    with(|osd| {
+        osd.locks = nacre_platform::osd::lock_states();
+        osd.pad = nacre_platform::osd::touchpad_enabled();
+        crate::gamemode::arm(osd.ctl, T_POLL, 95);
+    });
+}
+
 impl Osd {
     fn rr(&self, parent: &ContainerVisual, r: (f32, f32, f32, f32), radius: f32, c: Color) -> Option<SpriteVisual> {
         let go = || -> windows_core::Result<SpriteVisual> {

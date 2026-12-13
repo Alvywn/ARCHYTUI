@@ -62,7 +62,20 @@ pub fn raise() {
     apply();
 }
 
+
+pub fn pause_for_game() {
+    HC.with(|c| {
+        if let Some(c) = c.borrow().as_ref() {
+            crate::gamemode::timers(c.hwnd, &[T_DWELL, T_DWELL + 1, T_DWELL + 2, T_DWELL + 3]);
+            for strip in c.strips.iter().flatten() {
+                strip.set_visible(false);
+            }
+        }
+    });
+}
+
 fn apply() {
+    if crate::gamemode::is_active() { return; }
     let hot = prefs::get().hot;
     let monitors = nacre_platform::monitor::enumerate();
     HC.with(|c| {
@@ -126,6 +139,7 @@ fn run(a: HotAction) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if crate::gamemode::is_active() && msg != WM_NCDESTROY { return LRESULT(0); }
     match msg {
         prefs::WM_PREFS => {
             apply();

@@ -237,13 +237,58 @@ pub fn init(comp: &Compositor, global_hooks: bool) -> windows_core::Result<()> {
         tracker::install_fx(loc_hook);
         BAR_CTL.store(hwnd.0 as isize, std::sync::atomic::Ordering::Relaxed);
         if global_hooks {
-            if let Ok(h) = SetWindowsHookExW(WH_MOUSE_LL, Some(ll_mouse), None, 0) {
-                MOUSE_HOOK.store(h.0 as isize, std::sync::atomic::Ordering::Relaxed);
-            }
+            install_mouse_hook();
         }
         apply_prefs();
     }
     Ok(())
+}
+
+
+fn install_mouse_hook() {
+    use std::sync::atomic::Ordering;
+    if BAR_CTL.load(Ordering::Relaxed) == 0 || MOUSE_HOOK.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    // SAFETY: The static low-level callback is installed on the Rail's UI thread.
+    if let Ok(hook) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(ll_mouse), None, 0) } {
+        MOUSE_HOOK.store(hook.0 as isize, Ordering::Relaxed);
+    }
+}
+
+pub fn pause_for_game() {
+    shutdown();
+    CTL.with(|c| {
+        if let Some(ctl) = c.borrow().as_ref() {
+            crate::gamemode::timers(ctl.hwnd, &[T_APP, T_FS]);
+        }
+    });
+    with_bar(|bar| {
+        crate::gamemode::timers(bar.popup.hwnd, &[T_CLOCK, T_STATUS, T_SIG, T_HIDEWIN, T_EDGE, T_GRACE, T_SMART_DIAG_DONE]);
+        bar.menu.hide();
+        bar.open = None;
+        bar.hover = None;
+        bar.tracking = false;
+        bar.edge_armed = false;
+        bar.grace = false;
+        bar.smart_hide_started = None;
+        bar.shown = false;
+        if let Some(strip) = &bar.strip { strip.set_visible(false); }
+        bar.popup.hide();
+    });
+}
+
+pub fn resume_after_game() {
+    install_mouse_hook();
+    apply_prefs();
+    with_bar(|bar| {
+        crate::gamemode::arm(bar.popup.hwnd, T_CLOCK, nacre_platform::time::ms_to_next_minute().max(200));
+        crate::gamemode::arm(bar.popup.hwnd, T_STATUS, 60_000);
+        crate::gamemode::arm(bar.popup.hwnd, T_SIG, 4_000);
+        bar.refresh_app();
+        bar.check_overlap();
+        bar.update_visibility();
+    });
 }
 
 pub fn shutdown() {
@@ -784,6 +829,7 @@ impl Bar {
     }
 
     fn update_visibility(&mut self) {
+        if crate::gamemode::is_active() { return; }
         let inputs = Inputs {
             overlapped: self.overlap.overlapped,
             interacting: self.interacting(),

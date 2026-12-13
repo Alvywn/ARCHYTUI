@@ -97,11 +97,31 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
         let ctl = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("archyt-start-key"), WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi), None)?;
         KEY_CTL.store(ctl.0 as isize, Ordering::Relaxed);
         COMP.with(|c| *c.borrow_mut() = Some(comp.clone()));
-        if let Ok(h) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(win_key_proc), Some(hi), 0) {
-            KEY_HOOK.store(h.0 as isize, Ordering::Relaxed);
-        }
+        resume_after_game();
     }
     Ok(())
+}
+
+
+pub fn pause_for_game() {
+    shutdown();
+    WIN_HELD.store(false, Ordering::Relaxed);
+    WIN_SOLO.store(false, Ordering::Relaxed);
+    hide();
+}
+
+pub fn resume_after_game() {
+    if KEY_CTL.load(Ordering::Relaxed) == 0 || KEY_HOOK.load(Ordering::Relaxed) != 0 {
+        return;
+    }
+    // SAFETY: The static callback runs on the installer thread. Its module belongs to ARCHYT.
+    unsafe {
+        if let Ok(module) = GetModuleHandleW(None) {
+            if let Ok(hook) = SetWindowsHookExW(WH_KEYBOARD_LL, Some(win_key_proc), Some(module.into()), 0) {
+                KEY_HOOK.store(hook.0 as isize, Ordering::Relaxed);
+            }
+        }
+    }
 }
 
 pub fn shutdown() {

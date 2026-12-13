@@ -5,6 +5,7 @@ use windows::Win32::UI::WindowsAndMessaging::{
     MSLLHOOKSTRUCT, WH_MOUSE_LL, WM_LBUTTONDOWN, WM_MBUTTONDOWN, WM_RBUTTONDOWN, WM_XBUTTONDOWN,
 };
 
+static SUSPENDED: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static HOOK: AtomicIsize = AtomicIsize::new(0);
 static POPUP: AtomicIsize = AtomicIsize::new(0);
 static NOTIFY: AtomicIsize = AtomicIsize::new(0);
@@ -65,7 +66,20 @@ unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     CallNextHookEx(None, code, wp, lp)
 }
 
+
+pub fn set_suspended(suspended: bool) {
+    SUSPENDED.store(suspended, Ordering::Release);
+    if suspended {
+        POPUP.store(0, Ordering::Release);
+        NOTIFY.store(0, Ordering::Release);
+        unhook_now();
+    }
+}
+
 pub fn begin_dismiss(rect: (i32, i32, i32, i32), popup: isize, notify: isize, msg: u32) {
+    if SUSPENDED.load(Ordering::Acquire) {
+        return;
+    }
     unhook_now();
     RECT[0].store(rect.0, Ordering::Relaxed);
     RECT[1].store(rect.1, Ordering::Relaxed);

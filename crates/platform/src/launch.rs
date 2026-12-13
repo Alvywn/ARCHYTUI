@@ -23,10 +23,12 @@ const SEE_NOASYNC: u32 = 0x0000_0100;
 const CREATE_NO_WINDOW: u32 = 0x0800_0000;
 
 fn off_thread(job: impl FnOnce() + Send + 'static) {
+    if crate::gamemode::background_paused() { return; }
     unsafe {
         let _ = AllowSetForegroundWindow(ASFW_ANY);
     }
     let spawned = std::thread::Builder::new().name("archyt-launch".into()).spawn(move || {
+        let Some(_permit) = crate::gamemode::background_section() else { return };
         let com = unsafe { CoInitializeEx(None, COINIT_APARTMENTTHREADED | COINIT_DISABLE_OLE1DDE) }.is_ok();
         job();
         if com {

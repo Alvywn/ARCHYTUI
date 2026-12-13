@@ -20,6 +20,7 @@ const PARK_X: i32 = -10000;
 const ABS_AUTOHIDE: i32 = 1;
 const ABS_ALWAYSONTOP: i32 = 2;
 
+static ENFORCER_PAUSED: AtomicBool = AtomicBool::new(false);
 static HIDDEN: AtomicBool = AtomicBool::new(false);
 
 struct Active {
@@ -219,6 +220,7 @@ pub fn restore() -> bool {
 }
 
 pub fn reassert() {
+    if ENFORCER_PAUSED.load(Ordering::Acquire) { return; }
     if !is_hidden() {
         return;
     }
@@ -241,7 +243,7 @@ unsafe extern "system" fn enforcer(
     _thread: u32,
     _time: u32,
 ) {
-    if !is_hidden() || id_object != 0 || hwnd.0.is_null() {
+    if ENFORCER_PAUSED.load(Ordering::Acquire) || !is_hidden() || id_object != 0 || hwnd.0.is_null() {
         return;
     }
     let c = class_of(hwnd);
@@ -250,7 +252,19 @@ unsafe extern "system" fn enforcer(
     }
 }
 
+
+/// Suspend Explorer event hooks while preserving the existing takeover marker and guard.
+pub fn set_enforcer_paused(paused: bool) {
+    ENFORCER_PAUSED.store(paused, Ordering::Release);
+    if paused {
+        remove_enforcer();
+    } else if is_hidden() {
+        install_enforcer();
+    }
+}
+
 fn install_enforcer() {
+    if ENFORCER_PAUSED.load(Ordering::Acquire) { return; }
     remove_enforcer();
     let Some(p) = primary() else { return };
     let mut pid = 0u32;

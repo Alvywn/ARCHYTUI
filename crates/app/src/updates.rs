@@ -26,6 +26,7 @@ const H: i32 = 390;
 
 static OWNER: AtomicIsize = AtomicIsize::new(0);
 static SAFE_MODE: AtomicBool = AtomicBool::new(false);
+static DEFERRED_RESULT: AtomicBool = AtomicBool::new(false);
 static BUSY: AtomicBool = AtomicBool::new(false);
 static POPUP: AtomicIsize = AtomicIsize::new(0);
 static MODE: AtomicUsize = AtomicUsize::new(0);
@@ -62,6 +63,26 @@ pub fn init(owner: HWND, safe_mode: bool) {
     }
 }
 
+
+pub fn game_busy() -> bool {
+    BUSY.load(Ordering::Acquire) || DOWNLOAD_ACTIVE.load(Ordering::Acquire)
+        || (POPUP.load(Ordering::Acquire) != 0 && matches!(MODE.load(Ordering::Acquire), 1 | 4))
+        || PENDING_INSTALLER.lock().unwrap_or_else(|e| e.into_inner()).is_some()
+}
+
+pub fn pause_for_game() {
+    if let Some(hwnd) = crate::mainwin::handle() {
+        crate::gamemode::timers(hwnd, &[TIMER_PROMPT]);
+    }
+    close_popup();
+}
+
+pub fn resume_after_game() {
+    if let Some(hwnd) = crate::mainwin::handle() {
+        crate::gamemode::arm(hwnd, TIMER_PROMPT, 1_000);
+    }
+}
+
 pub fn manual_check() {
     let owner = OWNER.load(Ordering::Acquire);
     if owner != 0 && !SAFE_MODE.load(Ordering::Acquire) {
@@ -83,6 +104,8 @@ pub fn on_timer() {
         // SAFETY: timer is attached to the current main window set in init.
         unsafe { let _ = KillTimer(Some(HWND(owner as *mut _)), TIMER_PROMPT); }
     }
+    if crate::gamemode::is_active() { return; }
+    if DEFERRED_RESULT.swap(false, Ordering::AcqRel) { on_result(); }
     let p = prefs::get();
     if !p.update_prompted {
         if p.update_check {
@@ -98,7 +121,7 @@ pub fn on_timer() {
 }
 
 pub fn start_check(manual: bool) {
-    if SAFE_MODE.load(Ordering::Acquire) { return; }
+    if crate::gamemode::is_active() || SAFE_MODE.load(Ordering::Acquire) { return; }
     let p = prefs::get();
     if !nacre_core::update::should_check(now(), p.update_last_check, p.update_check, false, manual) { return; }
     if BUSY.compare_exchange(false, true, Ordering::AcqRel, Ordering::Acquire).is_err() { return; }
@@ -147,6 +170,7 @@ enum ModeCard { Consent, Release, Download, Ready, Error }
 fn wide(s: &str) -> Vec<u16> { s.encode_utf16().chain(std::iter::once(0)).collect() }
 
 fn show_window(mode: ModeCard) {
+    if crate::gamemode::is_active() { return; }
     if POPUP.load(Ordering::Acquire) != 0 { return; }
     let owner = OWNER.load(Ordering::Acquire);
     if owner == 0 { return; }
@@ -395,6 +419,10 @@ unsafe extern "system" fn update_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
 }
 
 pub fn on_result() {
+    if crate::gamemode::is_active() {
+        DEFERRED_RESULT.store(true, Ordering::Release);
+        return;
+    }
     if DOWNLOAD_ACTIVE.load(Ordering::Acquire) { return; }
     match DOWNLOAD_STATE.swap(0, Ordering::AcqRel) {
         2 => { show_window(ModeCard::Ready); prefs::broadcast(); return; }

@@ -79,12 +79,27 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
         let class = w!("ArchytMissionCtl");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(ctl_proc), hInstance: hi, lpszClassName: class, ..Default::default() });
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("archyt-mc-ctl"), WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi), None)?;
-        if RegisterHotKey(Some(hwnd), HOTKEY_ID, MOD_CONTROL | MOD_NOREPEAT, VK_UP.0 as u32).is_err() {
-            log::line("mission", "Ctrl+Atas dipakai program lain; hot key tidak aktif");
-        }
         CTL.with(|c| *c.borrow_mut() = Some(Ctl { hwnd, comp: comp.clone() }));
+        resume_after_game();
     }
     Ok(())
+}
+
+
+pub fn pause_for_game() {
+    shutdown();
+    close();
+}
+
+pub fn resume_after_game() {
+    CTL.with(|c| {
+        if let Some(ctl) = c.borrow().as_ref() {
+            // SAFETY: This hotkey is attached to the live Mission controller on the UI thread.
+            if unsafe { RegisterHotKey(Some(ctl.hwnd), HOTKEY_ID, MOD_CONTROL | MOD_NOREPEAT, VK_UP.0 as u32) }.is_err() {
+                log::line("mission", "Ctrl+Atas dipakai program lain; hot key tidak aktif");
+            }
+        }
+    });
 }
 
 pub fn shutdown() {

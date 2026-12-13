@@ -203,6 +203,61 @@ fn post_w(hwnd: isize, msg: u32, w: usize) {
     }
 }
 
+
+pub fn game_busy() -> bool {
+    let h = NOTCH_HWND.load(Ordering::Relaxed);
+    h != 0 && with(HWND(h as *mut _), |notch| notch.send.is_some() || notch.seek_drag.is_some()).unwrap_or(false)
+}
+
+pub fn pause_for_game() {
+    let h = NOTCH_HWND.load(Ordering::Relaxed);
+    if h == 0 { return; }
+    with(HWND(h as *mut _), |notch| {
+        for id in T_DWELL..=T_TESTSEND { kill(notch.hwnd, id); }
+        kill(notch.hwnd, T_SMART_DIAG_DONE);
+        notch.smart_hide_started = None;
+        notch.loopback = None;
+        notch.agenda = None;
+        if let Some(menu) = &notch.menu { menu.hide(); }
+        notch.tracking = false;
+        notch.edge_armed = false;
+        notch.grace = false;
+        notch.starting = false;
+        notch.shown = false;
+        for root in [&notch.body.content, &notch.body.ghost] {
+            if let Ok(children) = root.Children() { let _ = children.RemoveAll(); }
+        }
+        notch.live_vis = views::Live::default();
+        if let Some(shadow) = &notch.shadow { shadow.set_visible(false); }
+        if let Some(strip) = &notch.strip { strip.set_visible(false); }
+        crate::gamemode::hide(notch.hwnd);
+    });
+}
+
+pub fn resume_after_game() {
+    let h = NOTCH_HWND.load(Ordering::Relaxed);
+    if h == 0 { return; }
+    with(HWND(h as *mut _), |notch| {
+        notch.on_reconfigure();
+        notch.on_timer(T_WINCHG);
+        notch.update_visibility();
+
+        let _ = notch.media.commands.send(media::Command::Refresh);
+        notch.on_media();
+        notch.on_lyrics();
+        if notch.lyr.is_none() { notch.request_lyrics(); }
+        notch.on_download();
+        notch.sync_download_watch();
+        notch.refresh();
+        notch.sync_tick();
+        notch.sync_glance();
+        notch.sync_progress();
+        notch.sync_visualizer();
+        timer(notch.hwnd, T_MINUTE, nacre_platform::time::ms_to_next_minute());
+        timer(notch.hwnd, T_PRIVACY, 1_500);
+    });
+}
+
 fn on_windows_changed() {
     let h = NOTCH_HWND.load(Ordering::Relaxed);
     if h != 0 {
@@ -1310,6 +1365,7 @@ impl Notch {
     }
 
     fn request_lyrics(&mut self) {
+        if crate::gamemode::is_active() { return; }
         self.lyr = None;
         self.lyr_raw = None;
         self.lyr_idx = None;
@@ -1938,6 +1994,7 @@ impl Notch {
     }
 
     fn update_visibility(&mut self) {
+        if crate::gamemode::is_active() { return; }
         let inputs = Inputs {
             overlapped: self.overlap.overlapped,
             interacting: self.interacting(),

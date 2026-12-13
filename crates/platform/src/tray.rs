@@ -408,6 +408,7 @@ pub fn quit(app: &TrayApp) {
     let pid_list = app.pids.clone();
     let exe = app.exe.clone();
     let _ = std::thread::Builder::new().name("archyt-tray-quit".into()).spawn(move || {
+        let Some(_permit) = crate::gamemode::background_section() else { return };
         struct Ctx {
             pids: HashSet<u32>,
         }

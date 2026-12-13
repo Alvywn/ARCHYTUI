@@ -250,12 +250,43 @@ pub fn shot_for(app: &str) -> Option<Bitmap> {
     with(|s| s.shots.get(&key_of(app)).cloned()).flatten()
 }
 
+
+pub fn game_busy() -> bool {
+    with(|stage| !stage.parked.is_empty() || stage.fly.is_some()
+        || stage.strip.as_ref().is_some_and(|strip| strip.drag.is_some())).unwrap_or(false)
+}
+
+pub fn pause_for_game() {
+    with(|stage| {
+        crate::gamemode::timers(stage.ctl, &[T_FG, T_FLY, T_SHOT, T_OVERLAP, T_HIDE, T_PEEK, T_FLYEND, T_LIVE, T_DRAG]);
+        stage.live.clear();
+        stage.live_gfx = None;
+        stage.peek = false;
+        stage.want_fg = 0;
+        stage.kill_dying();
+        stage.destroy_strip();
+    });
+}
+
+pub fn resume_after_game() {
+    with(|stage| {
+        if stage.active {
+            stage.rebuild();
+            stage.check_overlap();
+            crate::gamemode::arm(stage.ctl, T_SHOT, 3_000);
+            crate::gamemode::arm(stage.ctl, T_LIVE, 50);
+        }
+    });
+}
+
 pub fn bring_app(path: &str) {
+    if crate::gamemode::is_active() { return; }
     log::line("stage", &format!("bring {path}"));
     with(|s| s.focus_app(&key_of(path), 0));
 }
 
 fn sync() {
+    if crate::gamemode::is_active() { return; }
     let p = prefs::get();
     let multi_monitor = nacre_platform::monitor::enumerate().len() > 1;
     let want = p.stage && !multi_monitor;

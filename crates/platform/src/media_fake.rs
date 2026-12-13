@@ -29,6 +29,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
         let mut art_dirty = true;
         let pos = |playing: bool, base: i64, since: Instant| (base + if playing { since.elapsed().as_millis() as i64 } else { 0 }).min(DUR);
         loop {
+            crate::gamemode::wait_until_resumed();
             let art = if art_dirty {
                 art_dirty = false;
                 ArtUpdate::New(cover(idx))
@@ -49,6 +50,7 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Media {
             });
             notify();
             let Ok(c) = cmd_rx.recv() else { return };
+            if crate::gamemode::background_paused() { continue; }
             match c {
                 Command::PlayPause => {
                     base_ms = pos(playing, base_ms, since);

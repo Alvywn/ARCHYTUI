@@ -160,7 +160,13 @@ impl Popup {
         &self.surface.root
     }
 
+
     pub fn hide(&self) {
+        if crate::gamemode::is_active() {
+            for property in ["Offset", "Offset.Y", "Scale", "Opacity"] {
+                let _ = self.root().StopAnimation(&windows::core::HSTRING::from(property));
+            }
+        }
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_HIDE);
         }

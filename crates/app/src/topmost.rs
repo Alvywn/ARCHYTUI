@@ -25,7 +25,16 @@ fn hook(ev: u32, _hwnd: isize) {
     }
 }
 
+
+pub fn pause_for_game() {
+    let hwnd = CTL.load(Ordering::Relaxed);
+    if hwnd != 0 {
+        crate::gamemode::timers(HWND(hwnd as *mut _), &[T_RAISE, T_RAISE2]);
+    }
+}
+
 pub fn request_raise() {
+    if crate::gamemode::is_active() { return; }
     let h = CTL.load(Ordering::Relaxed);
     if h != 0 {
         unsafe {

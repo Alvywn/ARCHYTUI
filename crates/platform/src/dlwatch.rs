@@ -240,7 +240,9 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Watch {
             let t0 = Instant::now();
             let mut sent_done = false;
             loop {
+                crate::gamemode::wait_until_resumed();
                 std::thread::sleep(Duration::from_millis(500));
+                let Some(_permit) = crate::gamemode::background_section() else { continue };
                 let s = fake(&kind, t0.elapsed().as_secs_f32());
                 if s.finished.is_some() {
                     if sent_done {
@@ -254,8 +256,17 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Watch {
                 notify();
             }
         }
-        let store = store::Manager::new();
-        let states: Vec<i32> = store.as_ref().map(|m| m.items().iter().map(|i| i.state).collect()).unwrap_or_default();
+
+        // A watcher created just before activation still observes the pause boundary.
+        let (store, states) = loop {
+            if let Some(_permit) = crate::gamemode::background_section() {
+
+                let store = store::Manager::new();
+                let states: Vec<i32> = store.as_ref().map(|m| m.items().iter().map(|i| i.state).collect()).unwrap_or_default();
+                break (store, states);
+            }
+            crate::gamemode::wait_until_resumed();
+        };
         crate::log::line("unduhan", &format!("pemantau mulai: Store {} (status antrean {states:?})", if store.is_some() { "terbaca" } else { "tidak tersedia" }));
         let mut steam_info: Option<Steam> = None;
         let mut steam_checked: Option<Instant> = None;
@@ -264,7 +275,9 @@ pub fn spawn(notify: impl Fn() + Send + 'static) -> Watch {
         let mut last = Snapshot::default();
         let mut tick = 0u64;
         loop {
+            crate::gamemode::wait_until_resumed();
             std::thread::sleep(Duration::from_millis(1000));
+            let Some(_permit) = crate::gamemode::background_section() else { continue };
             tick += 1;
             let mut active: Vec<(String, Download)> = Vec::new();
             let mut finished: Option<Download> = None;

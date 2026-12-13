@@ -75,7 +75,20 @@ pub fn shutdown() {
     uninstall();
 }
 
+
+pub fn pause_for_game() {
+    uninstall();
+    with(|c| c.close());
+}
+
+pub fn resume_after_game() {
+    if TARGET.load(Ordering::Relaxed) != 0 {
+        sync();
+    }
+}
+
 fn sync() {
+    if crate::gamemode::is_active() { return; }
     if prefs::get().stage && prefs::get().switcher {
         install();
     } else {

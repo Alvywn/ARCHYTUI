@@ -12,9 +12,30 @@ use windows::Win32::UI::WindowsAndMessaging::*;
 pub const WM_TRAY: u32 = WM_APP + 1;
 const ID_TOGGLE_TASKBAR: usize = 1;
 pub const ID_QUIT: usize = 2;
+const WM_POWERBROADCAST: u32 = 0x0218;
 const TIMER_EXIT: usize = 1;
 const TIMER_MONITOR_RECONCILE: usize = 2;
 const WM_MONITOR_RECONCILE: u32 = WM_APP + 241;
+
+
+static MONITOR_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static PREFS_PENDING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+static TRAY_MENU_OPEN: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn game_busy() -> bool {
+    TRAY_MENU_OPEN.load(Ordering::Relaxed)
+}
+
+pub fn resume_after_game() {
+    if let Some(hwnd) = handle() {
+        if MONITOR_PENDING.swap(false, Ordering::Relaxed) {
+            debounce_monitor_reconcile(hwnd);
+        }
+    }
+    if PREFS_PENDING.swap(false, Ordering::Relaxed) {
+        crate::prefs::broadcast();
+    }
+}
 
 static TASKBAR_CREATED: AtomicU32 = AtomicU32::new(0);
 static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -22,6 +43,14 @@ static MAIN_HWND: AtomicIsize = AtomicIsize::new(0);
 pub fn handle() -> Option<HWND> {
     let raw = MAIN_HWND.load(Ordering::Relaxed);
     (raw != 0).then_some(HWND(raw as *mut _))
+}
+
+
+pub fn request_close() {
+    if let Some(hwnd) = handle() {
+        // SAFETY: The destination is the live main HWND if it still exists. WM_CLOSE carries no pointers.
+        unsafe { let _ = PostMessageW(Some(hwnd), WM_CLOSE, WPARAM(0), LPARAM(0)); }
+    }
 }
 
 pub fn create() -> windows::core::Result<HWND> {
@@ -74,6 +103,11 @@ pub fn notify_monitor_change() {
 }
 
 fn debounce_monitor_reconcile(hwnd: HWND) {
+
+    if crate::gamemode::is_active() {
+        MONITOR_PENDING.store(true, Ordering::Relaxed);
+        return;
+    }
     // SAFETY: hwnd is the live main window currently handling a Windows message.
     unsafe {
         let _ = SetTimer(Some(hwnd), TIMER_MONITOR_RECONCILE, 750, None);
@@ -195,11 +229,21 @@ fn show_menu(hwnd: HWND) {
             ID_TOGGLE_TASKBAR,
             w!("Sembunyikan taskbar (uji)"),
         );
+
+        if crate::gamemode::automatic_enabled() {
+            let label = windows::core::HSTRING::from(if crate::prefs::get().lang == nacre_core::i18n::Lang::En {
+                "Resume automatic Game Mode"
+            } else {
+                "Lanjutkan deteksi otomatis Mode Game"
+            });
+            let _ = AppendMenuW(menu, MF_STRING, 0x474D, PCWSTR(label.as_ptr()));
+        }
         let _ = AppendMenuW(menu, MF_SEPARATOR, 0, PCWSTR::null());
         let _ = AppendMenuW(menu, MF_STRING, ID_QUIT, w!("Keluar dari ARCHYT"));
         let mut pt = POINT::default();
         let _ = GetCursorPos(&mut pt);
         let _ = SetForegroundWindow(hwnd);
+        TRAY_MENU_OPEN.store(true, Ordering::Relaxed);
         let _ = TrackPopupMenu(
             menu,
             TPM_RIGHTBUTTON | TPM_BOTTOMALIGN,
@@ -209,6 +253,7 @@ fn show_menu(hwnd: HWND) {
             hwnd,
             None,
         );
+        TRAY_MENU_OPEN.store(false, Ordering::Relaxed);
         let _ = PostMessageW(Some(hwnd), WM_NULL, WPARAM(0), LPARAM(0));
         let _ = DestroyMenu(menu);
     }
@@ -217,13 +262,35 @@ fn show_menu(hwnd: HWND) {
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let tc = TASKBAR_CREATED.load(Ordering::Relaxed);
     if tc != 0 && msg == tc {
+
+        if crate::gamemode::is_active() {
+            add_tray(hwnd);
+            MONITOR_PENDING.store(true, Ordering::Relaxed);
+            return LRESULT(0);
+        }
         add_tray(hwnd);
         taskbar::reassert();
         crate::dock::request_appbar_resync();
         nacre_platform::log::line("shell", "TaskbarCreated");
         return LRESULT(0);
     }
+
+    if crate::gamemode::is_active() && matches!(msg,
+        crate::prefs::WM_PREFS | crate::updates::WM_CHECK_NOW
+        | crate::updates::WM_DISMISS | crate::updates::WM_PROGRESS
+    ) {
+        if msg == crate::prefs::WM_PREFS { PREFS_PENDING.store(true, Ordering::Relaxed); }
+        return LRESULT(0);
+    }
     match msg {
+        WM_POWERBROADCAST => {
+            crate::gamemode::reset_observations();
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
+        WM_TIMER if wp.0 == crate::gamemode::TIMER => {
+            crate::gamemode::evaluate();
+            LRESULT(0)
+        }
         WM_DISPLAYCHANGE | WM_DPICHANGED => {
             debounce_monitor_reconcile(hwnd);
             // SAFETY: hwnd and the message parameters are from this window's system message dispatch.
@@ -236,7 +303,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_TIMER if wp.0 == TIMER_MONITOR_RECONCILE => {
             // SAFETY: hwnd is the live main window and this timer id belongs to it.
             let _ = KillTimer(Some(hwnd), TIMER_MONITOR_RECONCILE);
-            reconcile_monitors();
+            if crate::gamemode::is_active() {
+                MONITOR_PENDING.store(true, Ordering::Relaxed);
+            } else {
+                reconcile_monitors();
+            }
             LRESULT(0)
         }
         WM_TIMER if crate::tray_open::owns_timer(wp.0) => {
@@ -267,17 +338,23 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_TRAY => {
-            if (lp.0 as u32 & 0xFFFF) == WM_RBUTTONUP || (lp.0 as u32 & 0xFFFF) == WM_CONTEXTMENU {
+            let event = lp.0 as u32 & 0xFFFF;
+            if event == WM_LBUTTONUP && crate::gamemode::enabled() {
+                crate::gamemode::toggle();
+            } else if !crate::gamemode::is_active() && matches!(event, WM_RBUTTONUP | WM_CONTEXTMENU) {
                 show_menu(hwnd);
             }
             LRESULT(0)
         }
         nacre_platform::recovery::WM_MANUAL_RECOVERY => {
+            if crate::gamemode::is_active() { crate::gamemode::toggle(); }
             crate::recovery::restore_runtime();
             LRESULT(0)
         }
         WM_COMMAND => {
+            if crate::gamemode::is_active() { return LRESULT(0); }
             match wp.0 & 0xFFFF {
+                0x474D => crate::gamemode::use_auto(),
                 ID_TOGGLE_TASKBAR => set_taskbar_hidden(!taskbar::is_hidden()),
                 ID_QUIT => {
                     let _ = DestroyWindow(hwnd);
@@ -286,7 +363,11 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             }
             LRESULT(0)
         }
+
         single_instance::WM_WAKE => {
+            if crate::gamemode::is_active() {
+                crate::gamemode::toggle();
+            }
             nacre_platform::log::line("instance", "peluncuran kedua terdeteksi");
             LRESULT(0)
         }
@@ -302,6 +383,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_DESTROY => {
+            crate::gamemode::shutdown();
             MAIN_HWND.store(0, Ordering::Relaxed);
             crate::fx::restore_all();
             taskbar::restore();
