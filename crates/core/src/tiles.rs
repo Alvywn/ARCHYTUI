@@ -12,7 +12,7 @@ pub const MAX_WORK_AREA_PERCENT: i64 = 60;
 pub const GRID_DIP: i32 = 8;
 pub const ICON_SIZES_PX: [u32; 4] = [32, 64, 128, 256];
 
-const MAX_LINE_BYTES: usize = 6 * 1024;
+pub(crate) const MAX_LINE_BYTES: usize = 6 * 1024;
 const MAX_MONITOR_CHARS: usize = 128;
 const FORMAT: &str = "format=1";
 
@@ -971,6 +971,35 @@ pub fn folder_panel_grid(tile: Size, items: usize, work: Size) -> Option<PanelGr
     })
 }
 
+/// Pointer distance in physical pixels, irrespective of the monitor's scale.
+pub fn drag_threshold(start: Point, now: Point) -> bool {
+    let dx = (i64::from(now.x) - i64::from(start.x)).abs().min(6);
+    let dy = (i64::from(now.y) - i64::from(start.y)).abs().min(6);
+    dx * dx + dy * dy >= 36
+}
+
+pub fn keyboard_edit(
+    bounds: Rect,
+    direction: Point,
+    resize: bool,
+    work: MonitorRect,
+) -> Option<Rect> {
+    let dx = direction.x.clamp(-1, 1) * 4;
+    let dy = direction.y.clamp(-1, 1) * 4;
+    if resize {
+        resize_from_handle(bounds, Handle::BottomRight, Point { x: dx, y: dy }, work)
+    } else {
+        fit_in_work_area(
+            Rect {
+                x: bounds.x.saturating_add(dx),
+                y: bounds.y.saturating_add(dy),
+                ..bounds
+            },
+            work,
+        )
+    }
+}
+
 /// Move one desktop application into a folder, preserving order and launch trust.
 pub fn group_tiles(
     tiles: &mut Vec<Tile>,
@@ -1681,6 +1710,71 @@ mod tests {
                 }
             ),
             Some(WORK)
+        );
+    }
+    #[test]
+    fn drag_requires_six_physical_pixels_even_at_extreme_coordinates() {
+        let start = Point { x: i32::MIN, y: 0 };
+        assert!(!drag_threshold(
+            start,
+            Point {
+                x: i32::MIN + 3,
+                y: 4
+            }
+        ));
+        assert!(drag_threshold(
+            start,
+            Point {
+                x: i32::MIN + 6,
+                y: 0
+            }
+        ));
+        assert!(drag_threshold(
+            start,
+            Point {
+                x: i32::MAX,
+                y: i32::MIN
+            }
+        ));
+    }
+
+    #[test]
+    fn keyboard_moves_or_resizes_within_the_same_work_area() {
+        let right = Point { x: 1, y: 0 };
+        let moved = keyboard_edit(BASE, right, false, WORK).unwrap();
+        assert_eq!(
+            moved,
+            Rect {
+                x: BASE.x + 4,
+                ..BASE
+            }
+        );
+        assert_eq!(
+            keyboard_edit(moved, right, true, WORK),
+            Some(Rect {
+                width: moved.width + 4,
+                ..moved
+            })
+        );
+        let corner = Rect {
+            x: WORK.right - 56,
+            y: WORK.bottom - 56,
+            width: 56,
+            height: 56,
+        };
+        assert_eq!(keyboard_edit(corner, right, false, WORK), Some(corner));
+        assert_eq!(keyboard_edit(corner, right, true, WORK), Some(corner));
+    }
+
+    #[test]
+    fn explorer_paths_require_local_file_validation_and_confirmation() {
+        assert!(AppTarget::from_local_file(r"\\server\share\app.exe").is_none());
+        assert!(AppTarget::from_local_file(r"C:\Apps\script.cmd").is_none());
+        assert_eq!(
+            AppTarget::from_local_file(r"C:\Apps\app.lnk")
+                .unwrap()
+                .trust(),
+            Trust::Unconfirmed
         );
     }
 }

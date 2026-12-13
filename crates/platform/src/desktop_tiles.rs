@@ -359,3 +359,55 @@ impl IconWorker {
         Ok(Self { request, reply })
     }
 }
+
+/// Consume the WM_DROPFILES handle on the receiving window's thread.
+///
+/// # Safety
+/// The caller must own the HDROP delivered by WM_DROPFILES to this HWND.
+pub unsafe fn dropped_apps(
+    window: HWND,
+    drop: windows::Win32::UI::Shell::HDROP,
+    limit: usize,
+) -> (Option<windows::Win32::Foundation::POINT>, Vec<AppTarget>) {
+    use windows::Win32::Graphics::Gdi::ClientToScreen;
+    use windows::Win32::UI::Shell::{DragFinish, DragQueryFileW, DragQueryPoint, HDROP};
+    struct DropFiles(HDROP);
+    impl Drop for DropFiles {
+        fn drop(&mut self) {
+            // SAFETY: WM_DROPFILES transferred this handle to the receiver.
+            unsafe {
+                DragFinish(self.0);
+            }
+        }
+    }
+    let files = DropFiles(drop);
+    // SAFETY: The message-owned handle stays alive during every query. Win32
+    // writes at most the provided buffer length, including the terminator.
+    unsafe {
+        let mut point = windows::Win32::Foundation::POINT::default();
+        let screen = (DragQueryPoint(files.0, &mut point).as_bool()
+            && ClientToScreen(window, &mut point).as_bool())
+        .then_some(point);
+        let count = DragQueryFileW(files.0, u32::MAX, None);
+        let mut apps = Vec::new();
+        for index in 0..count.min(nacre_core::tiles::MAX_TILES as u32) {
+            if apps.len() >= limit {
+                break;
+            }
+            let len = DragQueryFileW(files.0, index, None) as usize;
+            if len == 0 || len > 2 * nacre_core::tiles::MAX_PATH_CHARS {
+                continue;
+            }
+            let mut text = vec![0u16; len + 1];
+            if DragQueryFileW(files.0, index, Some(&mut text)) as usize != len {
+                continue;
+            }
+            if let Ok(path) = String::from_utf16(&text[..len]) {
+                if let Some(app) = AppTarget::from_local_file(&path) {
+                    apps.push(app);
+                }
+            }
+        }
+        (screen, apps)
+    }
+}

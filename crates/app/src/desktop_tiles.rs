@@ -1,5 +1,6 @@
 mod dialog;
 mod folder;
+mod gestures;
 use folder::FolderPanel;
 
 use crate::prefs;
@@ -66,6 +67,7 @@ struct PaintKey {
     dip: Size,
     dpi: u32,
     editing: bool,
+    highlighted: bool,
     name: String,
     icons: Vec<(Rect, Option<CompositionDrawingSurface>)>,
     folder: bool,
@@ -102,6 +104,9 @@ struct Drag {
     offset: Point,
     resize: Option<Handle>,
     origin: monitor::Monitor,
+    started: bool,
+    merge_only: bool,
+    destination: Option<u64>,
 }
 
 struct Manager {
@@ -114,8 +119,9 @@ struct Manager {
     menu: Option<Popup>,
     panel: Option<FolderPanel>,
     editor: Option<Popup>,
+    drop_zone: Option<OwnedWindow>,
     drag: Option<Drag>,
-    press: Option<u64>,
+    press: Option<(u64, POINT)>,
     worker: Option<IconWorker>,
     pending: HashSet<IconKey>,
     unavailable: HashSet<IconKey>,
@@ -177,6 +183,11 @@ fn destroy_manager() {
     }
 }
 
+pub(super) fn reload_imported() {
+    destroy_manager();
+    sync_preferences();
+}
+
 pub fn shutdown() {
     destroy_manager();
     COMPOSITOR.with(|slot| slot.borrow_mut().take());
@@ -189,6 +200,7 @@ pub fn reconcile() {
 fn pause_for_game() {
     with_manager(|manager| {
         manager.paused = true;
+        manager.drop_zone = None;
         manager.cancel_interaction();
         manager.worker = None;
         manager.pending.clear();
@@ -240,10 +252,14 @@ pub fn pick(owner: HWND) {
     let choices = vec![
         prefs::tr("Pilih berkas aplikasi"),
         prefs::tr("Pilih aplikasi terpasang"),
+        prefs::tr("Seret dari Explorer"),
     ];
     match dialog::choose(owner, "Pilih sumber ubin", choices) {
         Some(0) => pick_file(owner),
         Some(1) => pick_app(owner),
+        Some(2) => {
+            with_manager(|m| m.show_drop_zone());
+        }
         _ => {}
     }
 }
@@ -308,44 +324,8 @@ fn add_tile(owner: HWND, name: &str, app: AppTarget) {
     if !can_add(owner) {
         return;
     }
-    let saved = with_manager(|manager| {
-        manager.monitors = monitor::enumerate();
-        let point = cursor().unwrap_or_default();
-        let selected = manager
-            .monitors
-            .iter()
-            .find(|m| m.rect.contains((point.x, point.y)))
-            .or_else(|| manager.monitors.iter().find(|m| m.primary))
-            .or_else(|| manager.monitors.first())?;
-        let id = (1..=tiles::MAX_TILES as u64)
-            .find(|id| manager.tiles.iter().all(|tile| tile.id() != *id))?;
-        let monitors = core_monitors(&manager.monitors);
-        let occupied: Vec<_> = manager
-            .tiles
-            .iter()
-            .filter_map(|tile| tiles::place_tile(tile, &monitors))
-            .filter(|placement| placement.monitor == selected.device_name)
-            .map(|placement| placement.bounds_dip)
-            .collect();
-        let rect = tiles::initial_position(
-            Size {
-                width: 112,
-                height: 96,
-            },
-            tiles::work_area_dip(work_area(selected), selected.dpi),
-            &occupied,
-        )?;
-        let tile = Tile::new(id, name, &selected.device_name, rect, TileKind::App(app))?;
-        manager.tiles.push(tile);
-        if save(&manager.tiles).is_err() {
-            manager.tiles.pop();
-            return None;
-        }
-        manager.refresh();
-        Some(())
-    })
-    .flatten()
-    .is_some();
+    let saved = with_manager(|manager| manager.add_apps(vec![(name.to_string(), app)], None))
+        .unwrap_or(false);
     if !saved {
         message(
             owner,
@@ -354,7 +334,32 @@ fn add_tile(owner: HWND, name: &str, app: AppTarget) {
     }
 }
 
-fn read() -> io::Result<Vec<Tile>> {
+fn new_app_tile(
+    next: &[Tile],
+    monitors: &[tiles::Monitor<'_>],
+    selected: &monitor::Monitor,
+    name: &str,
+    app: AppTarget,
+) -> Option<Tile> {
+    let id = (1..=tiles::MAX_TILES as u64).find(|id| next.iter().all(|tile| tile.id() != *id))?;
+    let occupied: Vec<_> = next
+        .iter()
+        .filter_map(|tile| tiles::place_tile(tile, monitors))
+        .filter(|placement| placement.monitor == selected.device_name)
+        .map(|placement| placement.bounds_dip)
+        .collect();
+    let rect = tiles::initial_position(
+        Size {
+            width: 112,
+            height: 96,
+        },
+        tiles::work_area_dip(work_area(selected), selected.dpi),
+        &occupied,
+    )?;
+    Tile::new(id, name, &selected.device_name, rect, TileKind::App(app))
+}
+
+pub(super) fn read() -> io::Result<Vec<Tile>> {
     let path = crate::paths::config_dir().join("tiles.txt");
     let file = match File::open(path) {
         Ok(file) => file,
@@ -422,6 +427,7 @@ impl Manager {
             menu: None,
             panel: None,
             editor: None,
+            drop_zone: None,
             drag: None,
             press: None,
             worker: None,
@@ -439,6 +445,7 @@ impl Manager {
             return;
         }
         self.cancel_interaction();
+        self.drop_zone = None;
         self.monitors = monitor::enumerate();
         self.refresh();
         let monitors = core_monitors(&self.monitors);
@@ -511,9 +518,11 @@ impl Manager {
             .collect();
 
         plans.sort_by_key(|(index, ..)| {
-            self.editor
-                .as_ref()
-                .is_some_and(|edit| edit.tile == self.tiles[*index].id())
+            let id = self.tiles[*index].id();
+            (
+                self.drag.as_ref().and_then(|d| d.destination) == Some(id),
+                self.editor.as_ref().is_some_and(|edit| edit.tile == id),
+            )
         });
         let mut wanted = Vec::new();
         for host in &mut self.hosts {
@@ -573,6 +582,7 @@ impl Manager {
                         (frame, graphic)
                     })
                     .collect();
+                let highlighted = self.drag.as_ref().and_then(|d| d.destination) == Some(tile.id());
                 let key = PaintKey {
                     size: Size {
                         width: relative.right - relative.left,
@@ -584,6 +594,7 @@ impl Manager {
                     },
                     dpi,
                     editing,
+                    highlighted,
                     name: tile.name().to_string(),
                     icons: icons
                         .iter()
@@ -603,7 +614,7 @@ impl Manager {
                         dip,
                         dpi,
                     };
-                    let Ok(visual) = drawing.draw(tile, &icons, editing) else {
+                    let Ok(visual) = drawing.draw(tile, &icons, editing, highlighted) else {
                         continue;
                     };
                     host.painted.insert(tile.id(), Painted { key, visual });
@@ -648,6 +659,31 @@ impl Manager {
         for (key, target) in wanted {
             self.request_icon(key, target);
         }
+    }
+
+    fn add_apps(&mut self, apps: Vec<(String, AppTarget)>, drop_point: Option<POINT>) -> bool {
+        if self.paused || apps.is_empty() || self.tiles.len() + apps.len() > tiles::MAX_TILES {
+            return false;
+        }
+        self.monitors = monitor::enumerate();
+        let point = drop_point.or_else(cursor).unwrap_or_default();
+        let Some(selected) = self.monitor_for(point) else {
+            return false;
+        };
+        let monitors = core_monitors(&self.monitors);
+        let mut next = self.tiles.clone();
+        for (name, app) in apps {
+            let Some(tile) = new_app_tile(&next, &monitors, selected, &name, app) else {
+                return false;
+            };
+            next.push(tile);
+        }
+        if save(&next).is_err() {
+            return false;
+        }
+        self.tiles = next;
+        self.refresh();
+        true
     }
 
     fn request_icon(&mut self, key: IconKey, target: AppTarget) {
@@ -786,7 +822,7 @@ impl Host {
             w!("ArchytTileHost"),
             w!(""),
             Some(host_proc),
-            WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+            WS_EX_ACCEPTFILES | WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
             WS_POPUP,
             work,
             None,
@@ -848,6 +884,7 @@ impl TileDraw<'_> {
         tile: &Tile,
         icons: &[(Rect, Option<Graphic>)],
         editing: bool,
+        highlighted: bool,
     ) -> windows::core::Result<ContainerVisual> {
         let comp = self.comp;
         let region = self.relative;
@@ -872,11 +909,15 @@ impl TileDraw<'_> {
                 width,
                 height,
             },
-            Color {
-                A: 238,
-                R: r,
-                G: g,
-                B: b,
+            if highlighted {
+                prefs::accent_c(255)
+            } else {
+                Color {
+                    A: 238,
+                    R: r,
+                    G: g,
+                    B: b,
+                }
             },
         )?;
         children.InsertAtTop(&bg)?;
@@ -1171,7 +1212,7 @@ impl Manager {
         self.menu = Some(popup);
     }
 
-    fn begin_edit(&mut self, id: u64) {
+    fn begin_edit(&mut self, id: u64, merge_only: bool) {
         self.cancel_interaction();
         let Some((_, tile_rect)) = self.on_tile(id) else {
             return;
@@ -1193,7 +1234,19 @@ impl Manager {
             tile_rect.top.saturating_sub(height + gap)
         };
         let bounds = anchored(work, tile_rect.left, y, width, height);
-        let title = HSTRING::from(prefs::tr("Mode edit ubin"));
+        let title = HSTRING::from(format!(
+            "{} — {}",
+            prefs::tr(if merge_only {
+                "Gabungkan ubin"
+            } else {
+                "Mode edit ubin"
+            }),
+            self.tiles
+                .iter()
+                .find(|t| t.id() == id)
+                .map(Tile::name)
+                .unwrap_or_default()
+        ));
         let Ok(window) = OwnedWindow::create(
             w!("ArchytTileEdit"),
             PCWSTR(title.as_ptr()),
@@ -1208,7 +1261,11 @@ impl Manager {
         let _ = child(
             window.hwnd(),
             w!("STATIC"),
-            "Seret ubin atau pegangannya. Tekan Esc untuk keluar.",
+            if merge_only {
+                "Lepas pada ubin yang disorot. Esc membatalkan."
+            } else {
+                "Panah memindahkan, Shift+panah mengubah ukuran. Esc keluar."
+            },
             0,
             7,
             6,
@@ -1222,7 +1279,7 @@ impl Manager {
             cookie: self.next_cookie(),
             bounds,
         };
-        // SAFETY: The user selected Edit. Only this dedicated editor receives keyboard focus.
+        // SAFETY: The user initiated an edit or drag. This thread owns the keyboard helper.
         unsafe {
             let _ = ShowWindow(popup.window.hwnd(), SW_SHOW);
             let _ = SetForegroundWindow(popup.window.hwnd());
@@ -1232,7 +1289,7 @@ impl Manager {
         self.refresh();
     }
 
-    fn begin_drag(&mut self, id: u64, point: POINT) {
+    fn begin_drag(&mut self, id: u64, point: POINT, merge_only: bool) {
         let Some(editor) = self.editor.as_ref().filter(|edit| edit.tile == id) else {
             return;
         };
@@ -1252,8 +1309,15 @@ impl Manager {
                 x: tiles::px_to_dip(point.x - rect.left, mon.dpi.0),
                 y: tiles::px_to_dip(point.y - rect.top, mon.dpi.1),
             },
-            resize: resize_handle(rect, point, mon.dpi.0),
+            resize: if merge_only {
+                None
+            } else {
+                resize_handle(rect, point, mon.dpi.0)
+            },
             origin: mon.clone(),
+            started: false,
+            merge_only,
+            destination: None,
         });
         // SAFETY: The editor is the active, same-thread HWND and owns capture until release or cancellation.
         unsafe {
@@ -1267,6 +1331,58 @@ impl Manager {
 
     fn drag_to(&mut self, point: POINT) {
         let Some(drag) = &self.drag else { return };
+        if !drag.started
+            && !tiles::drag_threshold(
+                Point {
+                    x: drag.cursor.x,
+                    y: drag.cursor.y,
+                },
+                Point {
+                    x: point.x,
+                    y: point.y,
+                },
+            )
+        {
+            return;
+        }
+        let destination = if drag.resize.is_none() && matches!(drag.original.kind, TileKind::App(_))
+        {
+            self.hosts
+                .iter()
+                .flat_map(|h| h.hits.iter().rev())
+                .find(|(id, r)| *id != drag.original.id() && r.contains((point.x, point.y)))
+                .and_then(|(id, _)| self.tiles.iter().find(|t| t.id() == *id))
+                .filter(|t| match &t.kind {
+                    TileKind::App(_) => true,
+                    TileKind::Folder(f) => f.items().len() < tiles::MAX_FOLDER_ITEMS,
+                })
+                .map(Tile::id)
+        } else {
+            None
+        };
+        let previous = drag.destination;
+        let Some(drag) = self.drag.as_mut() else {
+            return;
+        };
+        drag.started = true;
+        drag.destination = destination;
+        if destination.is_some() {
+            // Keep the destination visible while the pointer hovers over it.
+            if previous != destination {
+                if let Some(tile) = self.tiles.iter_mut().find(|t| t.id() == drag.original.id()) {
+                    *tile = drag.original.clone();
+                }
+                self.refresh();
+            }
+            return;
+        }
+        if previous.is_some() {
+            self.refresh();
+        }
+        let Some(drag) = &self.drag else { return };
+        if drag.merge_only {
+            return;
+        }
         let monitor = if drag.resize.is_some() {
             Some(&drag.origin)
         } else {
@@ -1312,11 +1428,31 @@ impl Manager {
 
     fn finish_drag(&mut self, commit: bool) {
         let Some(drag) = self.drag.take() else { return };
-        if !commit || save(&self.tiles).is_err() {
+        let mut grouped = false;
+        let saved = if commit && drag.started {
+            if let Some(destination) = drag.destination {
+                let mut next = self.tiles.clone();
+                grouped = tiles::group_tiles(
+                    &mut next,
+                    destination,
+                    drag.original.id(),
+                    prefs::tr("Folder baru"),
+                ) && save(&next).is_ok();
+                if grouped {
+                    self.tiles = next;
+                }
+                grouped
+            } else {
+                drag.merge_only || save(&self.tiles).is_ok()
+            }
+        } else {
+            false
+        };
+        if !saved {
             if let Some(tile) = self.tiles.iter_mut().find(|t| t.id() == drag.original.id()) {
                 *tile = drag.original;
             }
-            if commit {
+            if commit && drag.started {
                 nacre_platform::log::line("tiles", "desktop tile layout could not be saved");
             }
         }
@@ -1328,13 +1464,16 @@ impl Manager {
                 }
             }
         }
+        if grouped || drag.merge_only {
+            self.editor = None;
+        }
         self.refresh();
         if let Some(edit) = &self.editor {
             if let Some((_, rect)) = self.on_tile(edit.tile) {
                 // Keep the keyboard helper close after a move across monitors.
                 if !drag.origin.rect.contains((rect.left, rect.top)) {
                     let id = edit.tile;
-                    self.begin_edit(id);
+                    self.begin_edit(id, false);
                 } else {
                     self.register_popup(edit, Some(rect));
                 }
@@ -1450,7 +1589,7 @@ fn perform(owner: HWND, command: usize, id: u64) {
         }
         GROUP | REMOVE_ITEM | EXTRACT => folder::manage_items(owner, id, command),
         EDIT => {
-            with_manager(|manager| manager.begin_edit(id));
+            with_manager(|manager| manager.begin_edit(id, false));
         }
         RENAME | REMOVE => {
             let Some(old_name) = with_manager(|manager| {
@@ -1563,6 +1702,10 @@ fn open_target(owner: HWND, id: u64, index: Option<usize>, mut app: AppTarget) {
 
 unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
+        WM_DROPFILES => {
+            gestures::accept_files(hwnd, wp);
+            LRESULT(0)
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_WINDOWPOSCHANGING => {
             // SAFETY: WM_WINDOWPOSCHANGING carries a writable WINDOWPOS for this HWND.
@@ -1586,6 +1729,33 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
             with_manager(|manager| manager.press = None);
             LRESULT(0)
         }
+        WM_MOUSEMOVE if wp.0 & 1 != 0 => {
+            with_manager(|m| {
+                let Some((id, start)) = m.press else { return };
+                let Some(now) = cursor() else { return };
+                if tiles::drag_threshold(
+                    Point {
+                        x: start.x,
+                        y: start.y,
+                    },
+                    Point { x: now.x, y: now.y },
+                ) && m
+                    .tiles
+                    .iter()
+                    .any(|t| t.id() == id && matches!(t.kind, TileKind::App(_)))
+                {
+                    m.begin_edit(id, true);
+                    m.begin_drag(id, start, true);
+                    if m.drag.is_some() {
+                        m.drag_to(now);
+                    } else {
+                        m.cancel_interaction();
+                        m.refresh();
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_LBUTTONDOWN | WM_LBUTTONUP | WM_RBUTTONUP => {
             if crate::gamemode::is_active() {
                 return LRESULT(0);
@@ -1604,13 +1774,13 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     WM_LBUTTONDOWN => {
                         if let Some(id) = id {
                             if manager.editor.as_ref().is_some_and(|edit| edit.tile == id) {
-                                manager.begin_drag(id, pt);
+                                manager.begin_drag(id, pt, false);
                             } else {
                                 if manager.editor.is_some() {
                                     manager.cancel_interaction();
                                     manager.refresh();
                                 }
-                                manager.press = Some(id);
+                                manager.press = Some((id, pt));
                                 // SAFETY: This is the clicked tile host on the current UI thread.
                                 unsafe {
                                     let _ = SetCapture(hwnd);
@@ -1619,7 +1789,7 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         }
                     }
                     WM_LBUTTONUP => {
-                        let pressed = manager.press.take();
+                        let pressed = manager.press.take().map(|(id, _)| id);
                         // SAFETY: The tile only releases capture if it owns it.
                         unsafe {
                             if GetCapture() == hwnd {
@@ -1652,6 +1822,10 @@ unsafe extern "system" fn edit_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 manager.cancel_interaction();
                 manager.refresh();
             });
+            LRESULT(0)
+        }
+        WM_KEYDOWN => {
+            gestures::edit_key(wp);
             LRESULT(0)
         }
         WM_CLOSE | WM_ACTIVATE if msg == WM_CLOSE || wp.0 & 0xffff == 0 => {

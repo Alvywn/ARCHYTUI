@@ -32,22 +32,48 @@ fn read_optional(name: &str) -> String {
     fs::read_to_string(config_file(name)).unwrap_or_default()
 }
 
-fn export_files() -> SettingsFiles {
+fn export_files() -> std::io::Result<SettingsFiles> {
     let pins = crate::dock::pins::load(&config_file("pins.txt"))
         .into_iter()
         .map(|pin| format!("{}\t{}", pin.path, pin.name))
         .collect::<Vec<_>>()
         .join("\n");
-    SettingsFiles {
+    let tiles = crate::desktop_tiles::read()?;
+    let tiles = if tiles.is_empty() {
+        None
+    } else {
+        Some(nacre_core::tiles::serialize(&tiles).map_err(|_| std::io::ErrorKind::InvalidData)?)
+    };
+    Ok(SettingsFiles {
+        tiles,
         cc_layout: read_optional("cc_layout.txt"),
         widgets: read_optional("widgets.txt"),
         actions: read_optional("actions.txt"),
         pins,
-    }
+    })
 }
 
 pub fn export(owner: HWND) {
-    let bytes = match bundle::encode_settings_bundle(&crate::prefs::get(), export_files()) {
+    let Ok(files) = export_files() else {
+        message(
+            owner,
+            "ARCHYT",
+            crate::prefs::tr("Berkas ubin tidak dapat dibaca atau disimpan."),
+            MB_OK | MB_ICONERROR,
+        );
+        return;
+    };
+    if files.tiles.is_some()
+        && message(
+            owner,
+            "ARCHYT",
+            crate::prefs::tr("Ekspor ubin dapat memuat path lokal dan nama pengguna. Lanjutkan?"),
+            MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
+        ) != IDYES
+    {
+        return;
+    }
+    let bytes = match bundle::encode_settings_bundle(&crate::prefs::get(), files) {
         Ok(bytes) => bytes,
         Err(e) => {
             let text = crate::prefs::tr("Ekspor gagal: {error}").replace("{error}", &e.to_string());
@@ -106,7 +132,9 @@ fn stage_file(target: &Path, contents: &[u8], staged: &mut Vec<PathBuf>) -> std:
     Ok(())
 }
 
-pub(crate) fn apply_files(files: &std::collections::BTreeMap<String, String>) -> std::io::Result<()> {
+pub(crate) fn apply_files(
+    files: &std::collections::BTreeMap<String, String>,
+) -> std::io::Result<()> {
     let dir = crate::paths::config_dir();
     fs::create_dir_all(&dir)?;
     let mut staged = Vec::new();
@@ -221,6 +249,11 @@ pub fn import(owner: HWND) {
         }
     }
     let body = crate::prefs::tr("Impor ini akan mengubah {count} setelan serta file layout dan daftar Rail. Setiap file yang ada akan dicadangkan sebagai *.bak. Fitur jaringan dan privasi tetap mengikuti nilai di perangkat ini. Lanjutkan?").replace("{count}", &plan.changed_settings.to_string());
+    let body = if plan.files.contains_key("tiles.txt") {
+        format!("{}\n\n{}",body,crate::prefs::tr("Ubin desktop lokal akan diganti. Setiap aplikasi impor memerlukan konfirmasi pertama."))
+    } else {
+        body
+    };
     if message(
         owner,
         crate::prefs::tr("Pratinjau impor ARCHYT"),
@@ -238,6 +271,9 @@ pub fn import(owner: HWND) {
         return;
     }
     crate::prefs::replace_imported(plan.settings);
+    if plan.files.contains_key("tiles.txt") {
+        crate::desktop_tiles::reload_imported();
+    }
     message(
         owner,
         "ARCHYT",

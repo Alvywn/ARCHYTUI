@@ -193,7 +193,7 @@ impl Manager {
         ) else {
             return;
         };
-        let title = HSTRING::from(tile.name());
+        let title = folder_title(tile.name(), folder.items().first());
         let Ok(window) = OwnedWindow::create(
             w!("ArchytTileFolder"),
             PCWSTR(title.as_ptr()),
@@ -359,6 +359,13 @@ impl Manager {
     }
 }
 
+fn folder_title(name: &str, item: Option<&tiles::FolderItem>) -> HSTRING {
+    match item {
+        Some(item) => HSTRING::from(format!("{} — {}", name, item.name())),
+        None => HSTRING::from(name),
+    }
+}
+
 unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     match msg {
         WM_CLOSE | WM_ACTIVATE if msg == WM_CLOSE || wp.0 & 0xffff == 0 => {
@@ -376,9 +383,11 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
             let launch = with_manager(|m| {
                 let p = m.panel.as_mut().filter(|p| p.popup.window.hwnd() == hwnd)?;
                 let id = p.popup.tile;
-                let TileKind::Folder(f) = &m.tiles.iter().find(|t| t.id() == id)?.kind else {
+                let tile = m.tiles.iter().find(|t| t.id() == id)?;
+                let TileKind::Folder(f) = &tile.kind else {
                     return None;
                 };
+                let was_selected = p.selected;
                 let len = f.items().len();
                 let stride = p.grid.columns as isize;
                 let mut open = None;
@@ -431,6 +440,13 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
                     let app = item.app.clone();
                     m.panel = None;
                     return Some((id, index, app));
+                }
+                if p.selected != was_selected {
+                    let title = folder_title(tile.name(), f.items().get(p.selected));
+                    // SAFETY: The panel belongs to this thread and copies the accessible window title.
+                    unsafe {
+                        let _ = SetWindowTextW(hwnd, PCWSTR(title.as_ptr()));
+                    }
                 }
                 m.paint_panel();
                 None

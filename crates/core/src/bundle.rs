@@ -171,18 +171,34 @@ pub fn parse_bundle(bytes: &[u8]) -> Result<Bundle, BundleError> {
             }
             return Err(BundleError::InvalidSyntax);
         };
-        if line.len() > MAX_LINE_BYTES {
+        let tiles = bundle_type == BundleType::Settings && sections[index].name == "tiles";
+        if line.len()
+            > if tiles {
+                crate::tiles::MAX_LINE_BYTES
+            } else {
+                MAX_LINE_BYTES
+            }
+        {
             return Err(BundleError::SectionTooLong);
         }
         if line.chars().any(|c| c.is_control() && c != '\t') {
             return Err(BundleError::InvalidCharacter);
         }
         if let Some((key, value)) = line.split_once('=') {
-            if key.is_empty() || key.len() > MAX_SETTING_KEY || value.len() > MAX_SETTING_VALUE {
+            if !tiles
+                && (key.is_empty()
+                    || key.len() > MAX_SETTING_KEY
+                    || value.len() > MAX_SETTING_VALUE)
+            {
                 return Err(BundleError::SectionTooLong);
             }
         }
-        if sections[index].body.len().saturating_add(line.len()) > MAX_SECTION_BYTES {
+        let section_limit = if tiles {
+            crate::tiles::MAX_FILE_BYTES
+        } else {
+            MAX_SECTION_BYTES
+        };
+        if sections[index].body.len().saturating_add(line.len()) > section_limit {
             return Err(BundleError::SectionTooLong);
         }
         if !sections[index].body.is_empty() {
@@ -218,6 +234,7 @@ pub fn encode_bundle(bundle: &Bundle) -> Result<Vec<u8>, BundleError> {
 pub struct SettingsFiles {
     pub cc_layout: String,
     pub widgets: String,
+    pub tiles: Option<String>,
     pub actions: String,
     pub pins: String,
 }
@@ -645,6 +662,7 @@ const SETTINGS_KEYS: &[&str] = &[
     "weather_latitude",
     "weather_longitude",
     "weather_fahrenheit",
+    "desktop_tiles",
 ];
 
 fn protected_setting(key: &str) -> bool {
@@ -657,6 +675,7 @@ fn protected_setting(key: &str) -> bool {
                 | "clipboard_history"
                 | "clipboard_save_pins"
                 | "clipboard_images"
+                | "desktop_tiles"
                 | "selected_monitor"
         )
 }
@@ -710,31 +729,56 @@ pub fn encode_settings_bundle(
     let widgets = clean_widgets(&files.widgets)?;
     let actions = clean_actions(&files.actions)?;
     let pins = clean_pins(&files.pins)?.0;
+    let mut sections = vec![
+        BundleSection {
+            name: "settings".into(),
+            body: export_settings(settings)?,
+        },
+        BundleSection {
+            name: "cc_layout".into(),
+            body: cc_layout,
+        },
+        BundleSection {
+            name: "widgets".into(),
+            body: widgets,
+        },
+        BundleSection {
+            name: "actions".into(),
+            body: actions,
+        },
+        BundleSection {
+            name: "pins".into(),
+            body: pins,
+        },
+    ];
+    if let Some(body) = files
+        .tiles
+        .as_deref()
+        .map(portable_tiles)
+        .transpose()?
+        .flatten()
+    {
+        sections.push(BundleSection {
+            name: "tiles".into(),
+            body,
+        });
+    }
     encode_bundle(&Bundle {
         bundle_type: BundleType::Settings,
-        sections: vec![
-            BundleSection {
-                name: "settings".into(),
-                body: export_settings(settings)?,
-            },
-            BundleSection {
-                name: "cc_layout".into(),
-                body: cc_layout,
-            },
-            BundleSection {
-                name: "widgets".into(),
-                body: widgets,
-            },
-            BundleSection {
-                name: "actions".into(),
-                body: actions,
-            },
-            BundleSection {
-                name: "pins".into(),
-                body: pins,
-            },
-        ],
+        sections,
     })
+}
+
+// Canonicalize both directions. A bundle never grants launch trust or permission for UNC.
+fn portable_tiles(text: &str) -> Result<Option<String>, BundleError> {
+    let tiles = crate::tiles::parse(text.as_bytes(), crate::tiles::FileOrigin::Imported)
+        .map_err(|_| BundleError::InvalidSyntax)?;
+    if tiles.is_empty() {
+        return Ok(None);
+    }
+    crate::tiles::serialize(&tiles)
+        .map(Some)
+        .map_err(|_| BundleError::TooLarge)
 }
 
 pub fn plan_settings_import(
@@ -752,7 +796,8 @@ pub fn plan_settings_import(
             .map(|section| section.body.as_str())
             .ok_or(BundleError::MissingSection)
     };
-    if bundle.sections.len() != 5 {
+    let tile_section = bundle.sections.iter().find(|s| s.name == "tiles");
+    if bundle.sections.len() != 5 + usize::from(tile_section.is_some()) {
         return Err(BundleError::InvalidSyntax);
     }
     let imported = settings_pairs(section("settings")?)?;
@@ -778,13 +823,20 @@ pub fn plan_settings_import(
     let widgets = clean_widgets(section("widgets")?)?;
     let actions = clean_actions(section("actions")?)?;
     let (pins, program_paths) = clean_pins(section("pins")?)?;
-    let files = BTreeMap::from([
+    let mut files = BTreeMap::from([
         ("settings.cfg".into(), settings.serialize()),
         ("cc_layout.txt".into(), cc_layout),
         ("widgets.txt".into(), widgets),
         ("actions.txt".into(), actions),
         ("pins.txt".into(), pins),
     ]);
+    if let Some(body) = tile_section
+        .map(|s| portable_tiles(&s.body))
+        .transpose()?
+        .flatten()
+    {
+        files.insert("tiles.txt".into(), body);
+    }
     Ok(SettingsPlan {
         settings,
         files,
@@ -953,6 +1005,7 @@ mod tests {
     fn files() -> SettingsFiles {
         SettingsFiles {
             cc_layout: "wifi,sound".into(),
+            tiles: None,
             widgets: "clock 100 200 DISPLAY#1".into(),
             actions: "note=nn\nunknown=cmd".into(),
             pins: "C:\\Windows\\explorer.exe\tExplorer".into(),
@@ -998,6 +1051,77 @@ mod tests {
         assert_eq!(plan.program_paths, 1);
         assert_eq!(plan.files["actions.txt"], "note=nn");
         assert_eq!(plan.files["pins.txt"], files().pins);
+    }
+
+    #[test]
+    fn tile_bundle_resets_nested_and_standalone_trust_and_preserves_local_opt_in() {
+        use crate::tiles::{
+            self, AppTarget, FileOrigin, Folder, FolderItem, Rect, Tile, TileKind, Trust,
+        };
+        let app = AppTarget::from_dialog(r"C:\Apps\tool.exe").unwrap();
+        let bounds = Rect {
+            x: 1,
+            y: 2,
+            width: 120,
+            height: 90,
+        };
+        let mut folder = Folder::default();
+        folder.push(FolderItem::new("Shortcut", app.clone()).unwrap());
+        let original = vec![
+            Tile::new(1, "App", "", bounds, TileKind::App(app)).unwrap(),
+            Tile::new(2, "Group", "", bounds, TileKind::Folder(folder)).unwrap(),
+        ];
+        let trusted = tiles::serialize(&original).unwrap();
+        let mut source_files = files();
+        source_files.tiles = Some(trusted.clone());
+        let bytes = encode_settings_bundle(&Settings::default(), source_files).unwrap();
+        let mut bundle = parse_bundle(&bytes).unwrap();
+        let section = bundle
+            .sections
+            .iter_mut()
+            .find(|s| s.name == "tiles")
+            .unwrap();
+        assert!(!section.body.contains("trust=trusted"));
+        section.body = trusted;
+        bundle
+            .sections
+            .iter_mut()
+            .find(|s| s.name == "settings")
+            .unwrap()
+            .body
+            .push_str("\ndesktop_tiles=true");
+        let plan = plan_settings_import(&bundle, &Settings::default()).unwrap();
+        assert!(!plan.settings.desktop_tiles);
+        let imported = tiles::parse(plan.files["tiles.txt"].as_bytes(), FileOrigin::Local).unwrap();
+        assert!(matches!(&imported[0].kind,TileKind::App(a) if a.trust()==Trust::Unconfirmed));
+        assert!(
+            matches!(&imported[1].kind,TileKind::Folder(f) if f.items()[0].app.trust()==Trust::Unconfirmed)
+        );
+        bundle.sections.retain(|s| s.name != "tiles");
+        let local = Settings {
+            desktop_tiles: true,
+            ..Settings::default()
+        };
+        let legacy = plan_settings_import(&bundle, &local).unwrap();
+        assert!(legacy.settings.desktop_tiles);
+        assert!(!legacy.files.contains_key("tiles.txt"));
+    }
+
+    #[test]
+    fn nonportable_tiles_cannot_replace_an_existing_collection_with_an_empty_one() {
+        let mut source = files();
+        source.tiles=Some("format=1\ntile\tid=1\tkind=app\tname=Remote\tmonitor=\tx=0\ty=0\tw=90\th=90\ttarget=dialog-unc\tvalue=\\\\server\\share\\app.exe\ttrust=trusted".into());
+        let bytes = encode_settings_bundle(&Settings::default(), source).unwrap();
+        let mut bundle = parse_bundle(&bytes).unwrap();
+        assert!(bundle.sections.iter().all(|s| s.name != "tiles"));
+        bundle.sections.push(BundleSection {
+            name: "tiles".into(),
+            body: "format=1\ninvalid".into(),
+        });
+        assert!(!plan_settings_import(&bundle, &Settings::default())
+            .unwrap()
+            .files
+            .contains_key("tiles.txt"));
     }
 
     #[test]

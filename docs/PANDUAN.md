@@ -337,6 +337,15 @@ Berkas konfigurasi ada di folder `%APPDATA%\ARCHYT`:
 Widgets, maupun overlay opsional lainnya. Variabel lingkungan `NACRE_CONFIG_DIR` memakai folder konfigurasi lain
 (sekaligus menjadi instance terpisah).
 
+### Ubin Desktop
+
+Aktifkan **Pengaturan → Widget desktop → Ubin desktop**, lalu pilih **Tambah ubin**. Untuk memakai Explorer, pilih **Seret dari Explorer** dan letakkan berkas lokal `.exe` atau `.lnk` pada area sementara. Ubin yang sudah ada juga menerima berkas. Setiap berkas yang diterima menjadi ubin baru di monitor tujuan, hingga batas 60 ubin. Target hasil seret meminta konfirmasi saat pertama dibuka. Untuk memakai path UNC, pilih berkas secara eksplisit lewat dialog.
+
+- **Gabungkan aplikasi.** Seret ubin aplikasi setidaknya 6 piksel ke aplikasi lain atau ke folder yang masih memiliki ruang. Lepaskan ketika ubin tujuan disorot. Esc membatalkan. Folder menampung hingga 30 aplikasi.
+- **Pindahkan atau ubah ukuran.** Klik kanan ubin dan pilih **Edit ukuran dan posisi**. Panah memindahkan ubin 4 DIP per langkah. Shift+panah mengubah lebar atau tinggi. Esc keluar. Di panel folder, gunakan panah untuk memilih aplikasi, Enter untuk membuka, dan Esc untuk menutup.
+- **Ekspor dan impor.** Menu **Pemulihan** menyertakan ubin dalam ekspor setelan. Periksa peringatan sebelum membagikan berkas karena path dapat memuat nama pengguna. Jika bundel berisi ubin, impor mengganti koleksi lokal setelah konfirmasi. Setiap aplikasi impor, termasuk anggota folder, akan meminta izin ketika pertama dibuka. Target UNC perlu dipilih lagi lewat dialog pada perangkat tujuan. Bundel lama tanpa bagian ubin mempertahankan koleksi lokal. Sakelar Ubin Desktop mengikuti pilihan lokal.
+- **Win+D.** Tampilan ubin mengikuti urutan jendela desktop dari Windows Shell. Hasil saat desktop ditampilkan membutuhkan pengecekan pada konfigurasi monitor yang digunakan.
+
 ## 12. Pintasan keyboard
 
 | Pintasan | Aksi |

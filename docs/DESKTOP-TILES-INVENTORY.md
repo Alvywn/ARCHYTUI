@@ -118,3 +118,33 @@ Build release berhasil dengan `cargo build --release`.
 - Berganti cepat antara folder, Start, tray, dan Quick Panel dengan klik dan pintasan. Periksa fokus keyboard, klik pertama di luar panel, dan penutupan popup berikutnya.
 - Hapus atau pindahkan berkas aplikasi, buka kembali folder, lalu hapus entrinya. Uji juga konfirmasi pertama untuk item yang belum dipercaya.
 - Keluar dan masuk Mode Game ketika panel terbuka, lalu periksa pemulihan ubin dan klik di luar popup.
+
+## Langkah 5 — Seret-lepas, keyboard, dan transfer setelan
+
+Ubin tujuan berubah ke warna aksen ketika aplikasi bisa digabungkan. Ambang gerakan dihitung dalam piksel fisik. Pengelompokan disimpan saat tombol mouse dilepas dan dapat dibatalkan dengan Esc. Di luar mode edit, melepaskan aplikasi pada ruang kosong mempertahankan posisinya. Panel folder menyertakan nama item terpilih dalam judul jendela agar tersedia bagi alat aksesibilitas yang membaca judul Windows.
+
+**Keputusan desain.** Drop dari Explorer memakai area ubin yang sudah ada atau jendela sementara yang dipilih pengguna saat belum memiliki ubin. Berkas lokal hasil drop dan impor memerlukan konfirmasi pada peluncuran pertama. Folder tetap memakai `tiles.txt` versi 1. Bundel dengan ubin memakai bagian opsional `[tiles]`. Bundel lama mempertahankan koleksi lokal, dan impor menghormati pilihan aktif atau mati di perangkat tujuan. Ekspor menampilkan peringatan tentang path lokal. UNC perlu dipilih kembali melalui dialog file.
+
+| File | Perubahan |
+|---|---|
+| `crates/core/src/tiles.rs` | Ambang seret 6 piksel, langkah keyboard 4 DIP, tes batas dan validasi target |
+| `crates/core/src/bundle.rs` | Bagian ubin opsional, normalisasi kepercayaan, kompatibilitas dan tes opt-in lokal |
+| `crates/core/src/i18n.rs` | Petunjuk dan peringatan dalam dua bahasa |
+| `crates/platform/src/desktop_tiles.rs` | Pembacaan drop Windows berbatas, koordinat tujuan dan pelepasan handle |
+| `crates/app/src/desktop_tiles.rs` | Seret antarubin, indikator, pembatalan, simpan koleksi dan muat ulang hasil impor |
+| `crates/app/src/desktop_tiles/gestures.rs` | Area drop sementara, penerimaan file dan keyboard mode edit |
+| `crates/app/src/desktop_tiles/folder.rs` | Nama folder dan item terpilih pada judul panel |
+| `crates/app/src/settings_bundle.rs` | Peringatan ekspor, pratinjau impor dan penerapan koleksi |
+| `README.md`, `docs/PANDUAN.md`, `docs/DESKTOP-TILES-INVENTORY.md` | Cara memakai fitur, batasan dan hasil verifikasi |
+
+**Uji manual Windows yang masih diperlukan**
+
+- Klik biasa, seret tepat di sekitar ambang, lepas di ruang kosong, Esc, folder penuh, serta seret menyeberangi dua monitor dengan DPI berbeda.
+- Drop beberapa EXE dan LNK lokal dari Explorer ke ubin serta ke area sementara pada profil kosong. Uji tipe yang tidak didukung, konfirmasi pertama, dan batas 60 ubin.
+- Periksa gerakan panah dan Shift+panah di tepi monitor, lalu baca judul ketika pilihan panel berubah menggunakan pembaca layar.
+- Ekspor dari satu profil dan impor pada profil lain. Periksa peringatan, status aktif lokal, konfirmasi setiap anggota folder, dan pemulihan dari cadangan.
+- Jalankan checklist lintas langkah di atas untuk Win+D, sleep/resume, monitor dicabut, pergantian popup, Mode Game, penghentian paksa, CPU idle dan memori saat ada 60 ubin.
+
+**Verifikasi otomatis.** `cargo check`, `cargo check --workspace`, dan `cargo clippy --workspace --all-targets` berhasil. Jumlah peringatan Clippy per target sama dengan Langkah 4. Dari `cargo test --workspace`, 341 tes lulus dan 2 diabaikan. Tes tambahan memeriksa bahwa bagian ubin yang hanya berisi target tidak portabel atau entri rusak mempertahankan koleksi lokal.
+
+Build dengan `cargo build --release` dan opsi remap dari skrip installer berhasil. Blok pemeriksaan privasi installer lulus untuk `archyt.exe` dan `archyt-guard.exe`.

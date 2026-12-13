@@ -118,6 +118,7 @@ Every part of ARCHYT is independent. Keep only the pieces you like:
 | Deck | *Settings → Deck → Enable Deck* |
 | Visor | *Settings → Visor → Enable Visor* |
 | Rail | *Settings → Rail → Enable Rail* |
+| Desktop tiles | *Settings → Desktop widgets → Desktop tiles* (off by default) |
 | Widgets | Right‑click a widget → *Remove Widget* |
 | Weather network access | *Settings → Widgets → Allow online weather widget* (off by default) |
 | Local lyrics folder | *Settings → Visor → Lyrics* (off until selected and enabled) |
@@ -476,6 +477,8 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 - **Phone can’t open the Send link** — same Wi‑Fi on both? Allow ARCHYT in Windows Firewall for Private networks.
 - **Wi‑Fi menu shows only saved networks** — Windows needs *Location* allowed before apps can see nearby networks.
 - **A hotkey does nothing** — another program owns the shortcut (see `archyt.log`).
+
+**Desktop tile limits.** A profile holds up to 60 tiles and each folder holds up to 30 applications. Win+D visibility depends on the Windows Shell and the desktop window order. To add the first tile from Explorer, choose **Add tile → Drag from Explorer** and drop a local EXE or shortcut onto the temporary window. Existing tiles also accept drops. Imported and dropped applications ask for confirmation on first launch. Settings exports with tiles can include absolute paths and user names.
 
 **Known limitations**: Enhanced LRC parsing accepts strictly ordered word timestamps; line-level files can use the optional character-weighted estimate, which is heuristic. Local `.lrc` files are limited to 1 MiB; no second online lyrics provider is enabled because its display rights and terms were not clear enough. theme sharing covers the curated settings listed in [`THEME-INVENTORY.md`](docs/THEME-INVENTORY.md); fonts and external image paths are not included. Icon packs support only the built-in alias allowlist, PNG files up to 256 KiB each, and bundle-size limits. Network Monitor sums active interface counters and may include overlapping virtual adapters. Calendar events have no recurrence or ICS import. Weather depends on Open-Meteo availability, is limited to non-commercial use, and coordinates must be entered manually; the in-memory cache resets when ARCHYT exits. Notes are saved as plain text. Saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Automatic update installation requires a signed `SHA256SUMS.txt` release manifest; releases built without `ARCHYT_UPDATE_SIGNING_KEY` only notify and link to the release page. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this
