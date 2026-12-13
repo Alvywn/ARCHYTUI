@@ -3,6 +3,7 @@ pub mod bundle;
 pub mod clipboard;
 pub mod controls;
 pub mod dock;
+pub mod gamemode;
 pub mod i18n;
 pub mod genie;
 pub mod iconplate;
