@@ -70,6 +70,7 @@ fn glyph_of(k: Kind) -> &'static str {
         Kind::Mission => "\u{E7C4}",
         Kind::Apps => "\u{E71D}",
         Kind::Calculator => "\u{E8EF}",
+        Kind::GameMode => "\u{E7FC}",
         Kind::Timer => "\u{E916}",
     }
 }
@@ -85,6 +86,7 @@ struct Mod {
     grip: Rect,
     vertical: bool,
     cont: Option<ContainerVisual>,
+    game_text: Option<ContainerVisual>,
 }
 
 struct Panel {
@@ -175,13 +177,15 @@ fn layout_file() -> std::path::PathBuf {
     paths::config_dir().join("cc_layout.txt")
 }
 
-pub fn init(comp: &Compositor) -> windows_core::Result<()> {
+pub fn init(comp: &Compositor, game_enabled: bool) -> windows_core::Result<()> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("ArchytCcCtl");
         RegisterClassW(&WNDCLASSW { lpfnWndProc: Some(ctl_proc), hInstance: hi, lpszClassName: class, ..Default::default() });
         let hwnd = CreateWindowExW(WINDOW_EX_STYLE(0), class, w!("archyt-cc-ctl"), WS_POPUP, 0, 0, 0, 0, Some(HWND_MESSAGE), None, Some(hi), None)?;
-        let (layout, sizes) = controls::from_text_sized(&std::fs::read_to_string(layout_file()).unwrap_or_default());
+        let saved = std::fs::read_to_string(layout_file()).unwrap_or_default();
+        let (mut layout, sizes) = controls::from_text_sized(&saved);
+        if saved.trim().is_empty() && game_enabled {layout.push(Kind::GameMode);}
         CC.with(|c| {
             *c.borrow_mut() = Some(Cc {
                 ctl: hwnd,
@@ -234,6 +238,16 @@ pub fn is_open() -> bool {
 }
 
 
+
+pub fn update_game_status() {
+    with(|cc| {
+        let Some(panel) = &cc.panel else {return};
+        let Some(tile) = panel.mods.iter().find(|m| m.placed.kind == Kind::GameMode) else {return};
+        if let Some(text) = tile.game_text.clone() {
+            cc.paint_game_text(&text, tile.rect, panel.dpi);
+        }
+    });
+}
 
 pub fn game_busy() -> bool {
     with(|cc| cc.pending_remove.is_some()).unwrap_or(false)
@@ -712,6 +726,21 @@ impl Cc {
         Some((cr, cam && !mic))
     }
 
+    fn paint_game_text(&mut self, text: &ContainerVisual, r: Rect, dpi: f32) {
+        let _ = text.Children().and_then(|children| children.RemoveAll());
+        let status = crate::gamemode::status_text();
+        let (state, reason) = status.split_once(" · ").unwrap_or((&status, ""));
+        let inset = 9.0 * dpi;
+        let x = r.0 + inset;
+        let y = r.1 + (r.3 - 56.0 * dpi) / 2.0;
+        let width = r.2 - 2.0 * inset;
+        self.text(text, prefs::tr("Mode Game"), (14.0*dpi) as i32, 600, WHITE, x, y, width, 1.0);
+        self.text(text, state, (12.0*dpi) as i32, 500, WHITE, x, y+22.0*dpi, width, 0.95);
+        if !reason.is_empty() {
+            self.text(text, reason, (11.0*dpi) as i32, 400, WHITE, x, y+39.0*dpi, width, 0.8);
+        }
+    }
+
     fn draw_module(&mut self, c: &ContainerVisual, p: &Placed, r: Rect, dpi: f32, radius: f32) -> Mod {
         let k = p.kind;
         let on = self.is_on(k);
@@ -720,9 +749,16 @@ impl Cc {
         let (gt, grc) = (17.0 * dpi, rad + 2.5 * dpi);
         let (gcx, gcy) = (r.0 + r.2 - rad, r.1 + r.3 - rad);
         let grip_box: Rect = (gcx - gt, gcy - gt, grc + 2.0 * gt, grc + 2.0 * gt);
-        let mut m = Mod { placed: *p, rect: r, track: None, fill: None, thumb: vec![], btns: vec![], badge: (r.0 - 6.0 * dpi, r.1 - 6.0 * dpi, 24.0 * dpi, 24.0 * dpi), grip: grip_box, vertical: false, cont: None };
+        let mut m = Mod { placed: *p, rect: r, track: None, fill: None, thumb: vec![], btns: vec![], badge: (r.0 - 6.0 * dpi, r.1 - 6.0 * dpi, 24.0 * dpi, 24.0 * dpi), grip: grip_box, vertical: false, cont: None, game_text: None };
         let small = p.w == 1 && p.h == 1;
         match k {
+            Kind::GameMode => {
+                if let Ok(text) = self.comp.CreateContainerVisual() {
+                    let _ = c.Children().and_then(|children| children.InsertAtTop(&text));
+                    self.paint_game_text(&text, r, dpi);
+                    m.game_text = Some(text);
+                }
+            }
             Kind::Display | Kind::Sound if small => {
                 let sym = if k == Kind::Display { Sym::Sun } else { Sym::SpeakerWave };
                 self.symbol(c, sym, px(20.0), WHITE, r.0 + r.2 / 2.0, r.1 + r.3 / 2.0, 0.95);
@@ -1305,6 +1341,7 @@ impl Cc {
                     });
                 }
             }
+            Kind::GameMode => crate::gamemode::request_toggle(),
             Kind::Stage => {
                 prefs::update(|s| s.stage = !s.stage);
                 self.build();

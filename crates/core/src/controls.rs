@@ -21,9 +21,10 @@ pub enum Kind {
     Apps,
     Calculator,
     Timer,
+    GameMode,
 }
 
-pub const ALL: [Kind; 19] = [
+pub const ALL: [Kind; 20] = [
     Kind::Wifi,
     Kind::Bluetooth,
     Kind::Hotspot,
@@ -43,6 +44,7 @@ pub const ALL: [Kind; 19] = [
     Kind::Apps,
     Kind::Calculator,
     Kind::Timer,
+    Kind::GameMode,
 ];
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -91,6 +93,7 @@ impl Kind {
             Kind::Mission => "mission",
             Kind::Apps => "apps",
             Kind::Calculator => "calculator",
+            Kind::GameMode => "game_mode",
             Kind::Timer => "timer",
         }
     }
@@ -101,7 +104,7 @@ impl Kind {
 
     pub fn size(self) -> (usize, usize) {
         match self {
-            Kind::Wifi | Kind::Bluetooth | Kind::Hotspot | Kind::Share | Kind::Focus | Kind::Battery => (2, 1),
+            Kind::Wifi | Kind::Bluetooth | Kind::Hotspot | Kind::Share | Kind::Focus | Kind::Battery | Kind::GameMode => (2, 1),
             Kind::NowPlaying => (2, 2),
             Kind::Display | Kind::Sound => (4, 1),
             _ => (1, 1),
@@ -139,6 +142,7 @@ impl Kind {
             Kind::Mission => "Overview",
             Kind::Apps => "Aplikasi",
             Kind::Calculator => "Kalkulator",
+            Kind::GameMode => "Mode Game",
             Kind::Timer => "Timer",
         }
     }

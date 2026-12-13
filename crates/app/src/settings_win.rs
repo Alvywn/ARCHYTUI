@@ -164,6 +164,7 @@ enum Action {
     NotchShape(bool),
     WidgetStyle(u8),
     WidgetGallery,
+    GameKey(nacre_core::gamemode::GameHotkey),
     GameEnabled,
     GameAuto(bool),
     DesktopTiles,
@@ -1357,6 +1358,12 @@ impl Win {
                 (Some(prefs::tr("Mode Game")), vec![
                     RowDef::Toggle(prefs::tr("Aktifkan Mode Game"),s.game_mode,Action::GameEnabled),
                     RowDef::Seg(prefs::tr("Pemicu Mode Game"),vec![(prefs::tr("Manual saja"),Action::GameAuto(false)),(prefs::tr("Game layar penuh"),Action::GameAuto(true))],usize::from(s.game_mode_auto)),
+                    RowDef::Seg(prefs::tr("Hotkey Mode Game"),vec![
+                        (prefs::tr("Mati"),Action::GameKey(nacre_core::gamemode::GameHotkey::Off)),
+                        ("Ctrl+Shift+G",Action::GameKey(nacre_core::gamemode::GameHotkey::CtrlShiftG)),
+                        ("Ctrl+Alt+G",Action::GameKey(nacre_core::gamemode::GameHotkey::CtrlAltG))
+                    ],s.game_hotkey as usize),
+                    RowDef::Note(prefs::tr(if crate::gamemode::hotkey_conflict() {"Hotkey sedang dipakai. Pilih kombinasi lain."} else {"Hotkey dapat digunakan untuk masuk atau keluar dari Mode Game."}).into()),
                     RowDef::Note(prefs::tr("Mode Game menjeda aktivitas latar ARCHYT. Mulai ulang untuk menerapkan pilihan sesi.").into()),
                     RowDef::Note(prefs::tr("Kompatibilitas dengan semua anti-cheat belum dijamin.").into()),
                 ]),
@@ -2894,6 +2901,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::WidgetStyle(v)) => prefs::update(|s| s.widget_style = v),
                 Some(Action::BatteryPct(v)) => prefs::update(|s| s.battery_pct = v),
                 Some(Action::WidgetGallery) => crate::widgets::open_gallery(),
+                Some(Action::GameKey(key)) => {
+                    crate::gamemode::select_hotkey(key);
+                    with_win(|w|w.render());
+                }
                 Some(Action::GameEnabled) => prefs::update(|s| s.game_mode = !s.game_mode),
                 Some(Action::GameAuto(auto)) => prefs::update(|s| s.game_mode_auto = auto),
                 Some(Action::DesktopTiles) => crate::desktop_tiles::toggle(hwnd),

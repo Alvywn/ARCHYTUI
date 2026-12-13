@@ -275,7 +275,7 @@ fn main() {
         if let Err(e) = stage::init(&host.compositor) {
             log::line("stage", &format!("gagal: {e}"));
         }
-        if let Err(e) = controlcenter::init(&host.compositor) {
+        if let Err(e) = controlcenter::init(&host.compositor, game_trigger.is_some()) {
             log::line("controlcenter", &format!("gagal: {e}"));
         }
         if let Err(e) = switcher::init(&host.compositor) {

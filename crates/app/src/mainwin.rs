@@ -5,7 +5,7 @@ use windows::core::{w, PCWSTR};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows::Win32::UI::Shell::{
-    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NOTIFYICONDATAW,
+    Shell_NotifyIconW, NIF_ICON, NIF_MESSAGE, NIF_TIP, NIM_ADD, NIM_DELETE, NIM_MODIFY, NOTIFYICONDATAW,
 };
 use windows::Win32::UI::WindowsAndMessaging::*;
 
@@ -167,7 +167,12 @@ fn tray_data(hwnd: HWND) -> NOTIFYICONDATAW {
         hIcon: tray_icon(),
         ..Default::default()
     };
-    for (i, c) in "ARCHYT".encode_utf16().enumerate() {
+    let tip=if crate::gamemode::enabled() {
+        let mut tip=format!("ARCHYT · {} · {}",crate::prefs::tr("Mode Game"),crate::gamemode::status_text());
+        if crate::gamemode::hotkey_conflict(){tip.push_str(" · ");tip.push_str(crate::prefs::tr("Hotkey sedang dipakai. Pilih kombinasi lain."));}
+        tip
+    } else {"ARCHYT".into()};
+    for (i, c) in tip.encode_utf16().take(nid.szTip.len()-1).enumerate() {
         nid.szTip[i] = c;
     }
     nid
@@ -177,6 +182,15 @@ pub fn add_tray(hwnd: HWND) {
     let nid = tray_data(hwnd);
     unsafe {
         let _ = Shell_NotifyIconW(NIM_ADD, &nid);
+    }
+}
+
+pub fn update_game_tip() {
+    if let Some(hwnd)=handle() {
+        let mut nid=tray_data(hwnd);
+        nid.uFlags=NIF_TIP;
+        // SAFETY: Update only the tooltip for our tray icon using a live stack structure.
+        unsafe {let _=Shell_NotifyIconW(NIM_MODIFY,&nid);}
     }
 }
 
@@ -289,7 +303,9 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             if matches!(wp.0, 7 | 18) && crate::desktop_tiles::has_hosts() { debounce_monitor_reconcile(hwnd); }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
-        WM_TIMER if wp.0 == crate::gamemode::TIMER => {
+        crate::gamemode::WM_TOGGLE => {crate::gamemode::toggle();LRESULT(0)}
+        WM_HOTKEY if crate::gamemode::owns_hotkey(wp.0) => {crate::gamemode::toggle();LRESULT(0)}
+        WM_TIMER if wp.0 == crate::gamemode::TIMER || wp.0 == crate::gamemode::RETRY_TIMER => {
             crate::gamemode::evaluate();
             LRESULT(0)
         }

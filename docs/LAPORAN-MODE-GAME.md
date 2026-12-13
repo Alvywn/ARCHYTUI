@@ -1,8 +1,8 @@
 # Laporan Mode Game dan Ubin Desktop ARCHYT
 
-14 Desember 2026 · Revisi yang diperiksa `d9cd216` · Windows 11
+14 Desember 2026 · Implementasi hingga Langkah 4B · Windows 11
 
-**Status: pengendali Mode Game sudah tersedia melalui argumen peluncuran.** ARCHYT dapat menjeda komponen latar belakang dan memulihkannya ketika mode berakhir. Deteksi otomatis memerlukan sinyal fullscreen D3D dari Windows dan jendela foreground yang memenuhi pemeriksaan fullscreen. Pengaturan permanen, tile Mode Game di Quick Panel, hotkey khusus, dan log diagnostik terperinci masih tertunda. Penurunan CPU dan perilaku fokus saat bermain belum diukur dalam laporan ini.
+**Mode Game tersedia dari Pengaturan, Quick Panel, dan tray.** Deteksi otomatis memakai status fullscreen D3D dan geometri jendela foreground. Daftar jendela khusus dan diagnostik transisi masih menunggu Langkah 4C dan 4D. Pengukuran CPU dan pengujian fokus saat bermain masih diperlukan.
 
 [Status Mode Game](#status-per-langkah) | [Inventaris lengkap Ubin Desktop](#inventaris-ubin-desktop-archyt)
 
@@ -14,7 +14,9 @@
 | 2. Logika keputusan | Selesai | `af9368b` | State machine Rust murni menerima status Shell, hasil pemeriksaan fullscreen, override dan waktu yang dapat disuntikkan. |
 | 3. Integrasi Windows | Selesai pada tingkat implementasi | `e309e02` | Probe foreground, pengendali thread UI, kontrol tray, registrasi komponen, serta jalur shutdown dan pemulihan. |
 | Integrasi Ubin Desktop | Tersambung | `1097803` | Ubin mendaftar melalui callback yang sama. Pengelola menutup interaksi, menjeda worker ikon dan menyembunyikan host. Setelah keluar, posisi dan tampilan dihitung ulang. |
-| 4. Settings, Quick Panel dan diagnostik | Belum diimplementasikan | — | Masih diperlukan toggle persisten default OFF, pilihan pemicu manual/otomatis, hotkey yang dapat diubah beserta pemeriksaan bentrok, tile Quick Panel, teks dua bahasa, `--debug-game` berbatas sekitar 200 baris, serta panduan pengguna untuk kontrol tersebut. |
+| 4A. Preferensi sesi | Selesai | `bb81d7c` | Sakelar dan pemicu persisten, prioritas flag sesi, serta ekspor yang mempertahankan pilihan lokal saat impor. |
+| 4B. Kontrol dan umpan balik | Diimplementasikan | `feat(game): add Quick Panel status and optional game hotkey` | Tile dan tooltip tray menampilkan status serta alasan penundaan. Hotkey pilihan pengguna tetap tersedia saat mode aktif. |
+| 4C dan 4D | Tertunda | — | Aturan jendela, diagnostik dan dokumentasi akhir. |
 
 ## Perkembangan terbaru setelah integrasi Mode Game
 
@@ -34,7 +36,11 @@ Aplikasi hasil drop atau impor meminta konfirmasi saat pertama dibuka. Ekspor me
 
 ## Cara memakai versi saat ini
 
-Mulai **sesi ARCHYT baru** dengan salah satu perintah berikut. Tanpa kedua flag, pengendali Mode Game tidak diaktifkan. Safe mode mengabaikan flag Mode Game.
+Buka **Pengaturan → Umum → Mode Game**, aktifkan fitur, pilih pemicu, lalu mulai ulang ARCHYT. Default instalasi lama dan baru adalah mati dengan pemicu manual. Kedua flag berikut mengesampingkan preferensi untuk satu sesi. Safe mode mengabaikan keduanya.
+
+Pada layout bawaan, tile muncul ketika fitur diaktifkan untuk sesi tersebut. Pada layout kustom, tambahkan **Mode Game** melalui **Edit Kontrol → Utilitas**. Ketika tile menampilkan *Menunggu*, alasannya muncul bersama status. Permintaan diperiksa kembali setiap detik selama tertunda. Klik lagi untuk membatalkan. Saat mode aktif, Quick Panel ditutup dan status dapat dibaca melalui tooltip tray.
+
+Hotkey default mati. Pengaturan menawarkan **Ctrl+Shift+G** atau **Ctrl+Alt+G**. Windows memeriksa ketersediaan ketika kombinasi didaftarkan. Jika penggantian berbenturan, pintasan sebelumnya tetap tersedia dan Settings menampilkan pesan. Selama Mode Game, hotkey yang berhasil didaftarkan ini dapat digunakan untuk keluar.
 
 | Perintah | Perilaku |
 |---|---|
@@ -47,7 +53,7 @@ Jika ikon tray sulit dijangkau saat mode aktif, jalankan `archyt.exe` sekali lag
 
 - **Masuk otomatis** memerlukan status Shell `QUNS_RUNNING_D3D_FULL_SCREEN` serta geometri foreground fullscreen yang stabil minimal 1 detik. Status sibuk, presentasi, atau geometri fullscreen saja tidak cukup. Pendekatan ini mengurangi salah deteksi pada browser F11 dan dapat melewatkan game borderless.
 - **Keluar otomatis** memerlukan hilangnya kondisi game selama minimal 2 detik. Transisi otomatis juga memiliki interval minimum 2 detik. Sinyal yang berbalik, jam mundur, sampel yang terputus lebih dari 3 detik, dan resume daya membuang pengamatan tertunda. Waktu yang terlihat pengguna juga bergantung pada waktu sampel timer.
-- **Masuk manual** melewati penundaan deteksi, tetapi tetap menunggu kondisi aman. Pengendali menunda jeda bila ARCHYT memegang mouse capture, jendela ARCHYT sedang aktif, terdapat dialog edit, atau ada transaksi seperti Scene yang memarkir jendela, animasi pembukaan FX, transfer Send, maupun pemasangan pembaruan. Pada sesi manual, coba lagi setelah transaksi selesai.
+- **Masuk manual** melewati penundaan deteksi, tetapi tetap menunggu kondisi aman. Pengendali menunda jeda bila ARCHYT memegang mouse capture, jendela ARCHYT sedang aktif, terdapat dialog edit, atau ada transaksi seperti Scene yang memarkir jendela, animasi pembukaan FX, transfer Send, maupun pemasangan pembaruan. Permintaan manual yang tertunda dicoba kembali selama masih diminta.
 - **Pemulihan** menjalankan callback dalam urutan terbalik. Nama registrasi mencegah duplikasi. Komponen yang mendaftar ketika mode sudah aktif langsung dijeda. Saat shutdown, pengendali melepas timer dan menyerahkan cleanup kepada pemilik komponen.
 
 ## Cakupan jeda dan pekerjaan yang tersisa saat aktif
@@ -76,6 +82,15 @@ Saat terjadi panic dalam mode aktif, ARCHYT meminta thread UI menutup instance. 
 | Catatan historis Langkah 3 pada `e309e02` | Check workspace, Clippy dan build release berhasil. Tes workspace: **318 lulus, 2 diabaikan**. | Hasil integrasi saat Langkah 3 diselesaikan. |
 | Catatan historis workspace pada `d9cd216` | Check, Clippy dan build release berhasil. Tes workspace: **341 lulus, 2 diabaikan**. | Mencakup fitur ARCHYT lain. Hasil ini tidak mengukur kinerja game atau membuktikan perilaku Windows interaktif. |
 
+### Pemeriksaan Langkah 4A dan 4B
+
+| Langkah | Pemeriksaan workspace | Hasil tes | File implementasi |
+|---|---|---|---|
+| 4A | Cargo check, test, Clippy semua target, build release | 343 lulus, 2 diabaikan | `app/src/{main,settings_win}.rs` dan `core/src/{settings,bundle,gamemode,i18n}.rs` |
+| 4B | Cargo check, test, Clippy semua target, build release | 344 lulus, 2 diabaikan | `app/src/{main,mainwin,controlcenter,settings_win,gamemode}.rs`, `app/src/gamemode/hotkey.rs` dan `core/src/{settings,bundle,controls,gamemode,i18n}.rs` |
+
+Lokasi kode pada tabel relatif terhadap `crates/`. Langkah 4B juga memperbarui laporan ini. Jumlah peringatan Clippy per target sama dengan baseline. Tes baru mencakup prioritas flag dan safe mode, preservasi preferensi lokal saat impor, kombinasi hotkey yang didukung, serta pembatalan permintaan tertunda. Pemeriksaan otomatis tersebut belum mengukur perubahan fokus, bentrok hotkey sistem, atau kinerja saat game berjalan.
+
 ## Uji penerimaan Windows yang masih diperlukan
 
 | Skenario | Yang perlu diamati |
@@ -83,6 +98,8 @@ Saat terjadi panic dalam mode aktif, ARCHYT meminta thread UI menutup instance. 
 | Game fullscreen eksklusif, borderless dan video browser F11 | Auto masuk dan keluar pada game yang memenuhi syarat. F11 tidak memicu aktivasi hanya karena ukuran jendela. Kontrol manual tetap dapat dipakai pada borderless. |
 | Alt+Tab cepat, game crash, sleep/resume dan dua monitor | Tidak ada kedipan berulang. Setelah sinyal benar-benar hilang, bar, widget dan ubin kembali pada monitor yang tepat. |
 | Fokus, hook dan hotkey | Selama game, gerakan ke hot corner serta hotkey ARCHYT tidak membuka UI. Sesudah keluar, hotkey, Deck yang mengikuti kursor, dan penutupan popup lewat klik luar kembali berfungsi. |
+| Preferensi dan impor | Mulai ulang dengan pemicu manual dan otomatis. Periksa prioritas flag sesi dan safe mode. Impor bundel dengan pemicu yang berbeda ke profil lokal yang mati dan aktif. |
+| Tile, tray dan hotkey | Tunda aktivasi dengan dialog terbuka. Periksa alasan, pembatalan, pemulihan, fokus dan status tray. Uji saat kombinasi dimiliki program lain dan setelah ARCHYT berhenti. |
 | Task Manager dan pemulihan worker | Bandingkan CPU ARCHYT sebelum, selama, dan setelah Mode Game dengan widget serta konfigurasi yang sama. Periksa WMI, cuaca dan lirik dapat melanjutkan pembaruan. |
 | Penghentian paksa dengan dan tanpa takeover | Periksa taskbar, ikon desktop, marker Scene/FX dan hasil pemulihan guard. Catat hasil tiap konfigurasi secara terpisah. |
 

@@ -664,6 +664,7 @@ const SETTINGS_KEYS: &[&str] = &[
     "weather_fahrenheit",
     "game_mode",
     "game_mode_trigger",
+    "game_hotkey",
     "desktop_tiles",
 ];
 
@@ -677,6 +678,7 @@ fn protected_setting(key: &str) -> bool {
                 | "clipboard_history"
                 | "clipboard_save_pins"
                 | "clipboard_images"
+                | "game_hotkey"
                 | "desktop_tiles"
                 | "selected_monitor"
         )

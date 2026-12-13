@@ -1,8 +1,52 @@
 use std::time::Duration;
 
 /// Return the session trigger (true for automatic detection), or disable the controller.
-pub fn session_trigger(safe: bool, manual_flag: bool, auto_flag: bool, enabled: bool, automatic: bool) -> Option<bool> {
-    if safe { None } else if auto_flag { Some(true) } else if manual_flag { Some(false) } else { enabled.then_some(automatic) }
+pub fn session_trigger(
+    safe: bool,
+    manual_flag: bool,
+    auto_flag: bool,
+    enabled: bool,
+    automatic: bool,
+) -> Option<bool> {
+    if safe {
+        None
+    } else if auto_flag {
+        Some(true)
+    } else if manual_flag {
+        Some(false)
+    } else {
+        enabled.then_some(automatic)
+    }
+}
+
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum GameHotkey {
+    #[default]
+    Off,
+    CtrlShiftG,
+    CtrlAltG,
+}
+impl GameHotkey {
+    pub fn key(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::CtrlShiftG => "ctrl_shift_g",
+            Self::CtrlAltG => "ctrl_alt_g",
+        }
+    }
+    pub fn parse(key: &str) -> Option<Self> {
+        [Self::Off, Self::CtrlShiftG, Self::CtrlAltG]
+            .into_iter()
+            .find(|choice| choice.key() == key)
+    }
+}
+
+pub fn manual_toggle(active: bool, waiting: bool) -> Override {
+    if active || waiting {
+        Override::ForceOff
+    } else {
+        Override::ForceOn
+    }
 }
 
 const ENTER_DELAY: Duration = Duration::from_secs(1);
@@ -188,12 +232,27 @@ mod tests {
     }
 
     #[test]
+    fn manual_toggle_can_cancel_a_deferred_entry() {
+        assert_eq!(manual_toggle(false, true), Override::ForceOff);
+        assert_eq!(manual_toggle(false, false), Override::ForceOn);
+        assert_eq!(manual_toggle(true, false), Override::ForceOff);
+        assert_eq!(GameHotkey::parse("ctrl_space"), None);
+        for key in [
+            GameHotkey::Off,
+            GameHotkey::CtrlShiftG,
+            GameHotkey::CtrlAltG,
+        ] {
+            assert_eq!(GameHotkey::parse(key.key()), Some(key));
+        }
+    }
+
+    #[test]
     fn flags_override_local_preferences_and_safe_mode_wins() {
-        assert_eq!(session_trigger(false,false,false,false,true),None);
-        assert_eq!(session_trigger(false,false,false,true,true),Some(true));
-        assert_eq!(session_trigger(false,true,false,true,true),Some(false));
-        assert_eq!(session_trigger(false,true,true,false,false),Some(true));
-        assert_eq!(session_trigger(true,true,true,true,true),None);
+        assert_eq!(session_trigger(false, false, false, false, true), None);
+        assert_eq!(session_trigger(false, false, false, true, true), Some(true));
+        assert_eq!(session_trigger(false, true, false, true, true), Some(false));
+        assert_eq!(session_trigger(false, true, true, false, false), Some(true));
+        assert_eq!(session_trigger(true, true, true, true, true), None);
     }
 
     #[test]

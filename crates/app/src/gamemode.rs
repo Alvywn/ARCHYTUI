@@ -1,3 +1,5 @@
+mod hotkey;
+pub use hotkey::{hotkey_conflict, owns_hotkey, select_hotkey};
 use nacre_core::gamemode::{GameMode, Input, NotificationState, Override, State};
 use std::cell::{Cell, RefCell};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -24,6 +26,8 @@ struct Controller {
     mode: GameMode,
     override_mode: Override,
     automatic: bool,
+    waiting: Option<&'static str>,
+    retry: bool,
 }
 
 thread_local! {
@@ -96,19 +100,54 @@ pub fn init(hwnd: HWND, automatic: bool) {
                 Override::ForceOff
             },
             automatic,
+            waiting: None,
+            retry: false,
         });
     });
+    hotkey::initialize(hwnd);
+    crate::mainwin::update_game_tip();
     evaluate();
+}
+
+pub const WM_TOGGLE: u32 = WM_APP + 242;
+pub const RETRY_TIMER: usize = TIMER + 1;
+
+pub fn request_toggle() {
+    if let Some(hwnd) = crate::mainwin::handle() {
+        // SAFETY: Post only an integer command to our main window after the tile callback returns.
+        unsafe {
+            let _ = PostMessageW(
+                Some(hwnd),
+                WM_TOGGLE,
+                Default::default(),
+                Default::default(),
+            );
+        }
+    }
+}
+
+pub fn status_text() -> String {
+    CONTROLLER.with(|slot| {
+        let controller = slot.borrow();
+        let Some(c) = controller.as_ref() else {
+            return crate::prefs::tr("Nonaktif (lihat Pengaturan)").into();
+        };
+        if let Some(reason) = c.waiting {
+            return format!(
+                "{} · {}",
+                crate::prefs::tr("Menunggu"),
+                crate::prefs::tr(reason)
+            );
+        }
+        crate::prefs::tr(if is_active() { "Aktif" } else { "Nonaktif" }).into()
+    })
 }
 
 pub fn toggle() {
     CONTROLLER.with(|controller| {
         if let Some(controller) = controller.borrow_mut().as_mut() {
-            controller.override_mode = if is_active() {
-                Override::ForceOff
-            } else {
-                Override::ForceOn
-            };
+            controller.override_mode =
+                nacre_core::gamemode::manual_toggle(is_active(), controller.waiting.is_some());
         }
     });
     evaluate();
@@ -136,6 +175,7 @@ pub fn reset_observations() {
 }
 
 pub fn evaluate() {
+    let before = (is_active(), wait_reason());
     let desired = CONTROLLER.with(|controller| {
         let mut controller = controller.borrow_mut();
         let controller = controller.as_mut()?;
@@ -145,12 +185,14 @@ pub fn evaluate() {
             (NotificationState::Unknown, false)
         };
 
-        if !is_active()
-            && (controller.override_mode == Override::ForceOn || foreground_fullscreen)
-            && !can_pause()
+        controller.waiting = None;
+        if !is_active() && (controller.override_mode == Override::ForceOn || foreground_fullscreen)
         {
-            controller.mode.reset_observations();
-            return None;
+            if let Some(reason) = pause_blocker() {
+                controller.waiting = Some(reason);
+                controller.mode.reset_observations();
+                return None;
+            }
         }
         Some(
             controller
@@ -172,6 +214,7 @@ pub fn evaluate() {
                 CONTROLLER.with(|slot| {
                     if let Some(controller) = slot.borrow_mut().as_mut() {
                         controller.mode = GameMode::default();
+                        controller.waiting = Some("Pekerjaan latar");
                     }
                 });
             }
@@ -182,9 +225,33 @@ pub fn evaluate() {
         }
         _ => {}
     }
+    CONTROLLER.with(|slot| {
+        if let Some(c) = slot.borrow_mut().as_mut() {
+            let need = c.waiting.is_some() && !c.automatic;
+            if need != c.retry {
+                // SAFETY: This short-lived retry timer belongs to the controller's UI-thread window.
+                unsafe {
+                    if need {
+                        c.retry = SetTimer(Some(c.hwnd), RETRY_TIMER, SAMPLE_MS, None) != 0;
+                    } else {
+                        let _ = KillTimer(Some(c.hwnd), RETRY_TIMER);
+                        c.retry = false;
+                    }
+                }
+            }
+        }
+    });
+    if before != (is_active(), wait_reason()) {
+        crate::mainwin::update_game_tip();
+        crate::controlcenter::update_game_status();
+    }
 }
 
-fn can_pause() -> bool {
+fn wait_reason() -> Option<&'static str> {
+    CONTROLLER.with(|slot| slot.borrow().as_ref().and_then(|c| c.waiting))
+}
+
+fn pause_blocker() -> Option<&'static str> {
     // SAFETY: GetCapture reads the UI thread's capture state and takes no parameters.
     let captured = unsafe { windows::Win32::UI::Input::KeyboardAndMouse::GetCapture() };
 
@@ -195,16 +262,24 @@ fn can_pause() -> bool {
         GetWindowThreadProcessId(foreground, Some(&mut pid));
         pid == std::process::id()
     };
-    captured.0.is_null()
-        && !archyt_active
-        && !crate::mainwin::game_busy()
-        && !crate::stage::game_busy()
-        && !crate::fx::game_busy()
-        && !crate::updates::game_busy()
-        && !crate::notch::game_busy()
-        && !crate::widgets::game_busy()
-        && !crate::controlcenter::game_busy()
-        && !has_visible_dialog()
+    if !captured.0.is_null() {
+        Some("Interaksi mouse")
+    } else if crate::stage::game_busy() || crate::fx::game_busy() {
+        Some("Transisi jendela")
+    } else if crate::updates::game_busy() {
+        Some("Pembaruan")
+    } else if crate::notch::game_busy() {
+        Some("Visor sibuk")
+    } else if archyt_active
+        || crate::mainwin::game_busy()
+        || crate::widgets::game_busy()
+        || crate::controlcenter::game_busy()
+        || has_visible_dialog()
+    {
+        Some("Interaksi ARCHYT")
+    } else {
+        None
+    }
 }
 
 fn has_visible_dialog() -> bool {
@@ -267,11 +342,15 @@ pub fn request_exit_on_panic() {
 }
 
 pub fn shutdown() {
+    hotkey::shutdown();
     let controller = CONTROLLER.with(|controller| controller.borrow_mut().take());
     if let Some(controller) = controller {
         // SAFETY: This timer belongs to the controller's main window on the current UI thread.
         unsafe {
             let _ = KillTimer(Some(controller.hwnd), TIMER);
+            if controller.retry {
+                let _ = KillTimer(Some(controller.hwnd), RETRY_TIMER);
+            }
         }
     }
     // Don't run resume callbacks during shutdown. Owners still perform their normal cleanup.
