@@ -164,6 +164,8 @@ enum Action {
     NotchShape(bool),
     WidgetStyle(u8),
     WidgetGallery,
+    GameEnabled,
+    GameAuto(bool),
     DesktopTiles,
     AddTile,
     WeatherEnabled,
@@ -1352,6 +1354,12 @@ impl Win {
         };
         match page {
             0 => vec![
+                (Some(prefs::tr("Mode Game")), vec![
+                    RowDef::Toggle(prefs::tr("Aktifkan Mode Game"),s.game_mode,Action::GameEnabled),
+                    RowDef::Seg(prefs::tr("Pemicu Mode Game"),vec![(prefs::tr("Manual saja"),Action::GameAuto(false)),(prefs::tr("Game layar penuh"),Action::GameAuto(true))],usize::from(s.game_mode_auto)),
+                    RowDef::Note(prefs::tr("Mode Game menjeda aktivitas latar ARCHYT. Mulai ulang untuk menerapkan pilihan sesi.").into()),
+                    RowDef::Note(prefs::tr("Kompatibilitas dengan semua anti-cheat belum dijamin.").into()),
+                ]),
                 (
                     None,
                     vec![RowDef::Seg(
@@ -2886,6 +2894,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::WidgetStyle(v)) => prefs::update(|s| s.widget_style = v),
                 Some(Action::BatteryPct(v)) => prefs::update(|s| s.battery_pct = v),
                 Some(Action::WidgetGallery) => crate::widgets::open_gallery(),
+                Some(Action::GameEnabled) => prefs::update(|s| s.game_mode = !s.game_mode),
+                Some(Action::GameAuto(auto)) => prefs::update(|s| s.game_mode_auto = auto),
                 Some(Action::DesktopTiles) => crate::desktop_tiles::toggle(hwnd),
                 Some(Action::AddTile) => crate::desktop_tiles::pick(hwnd),
                 Some(Action::WeatherEnabled) => prefs::update(|s| s.weather_enabled = !s.weather_enabled),

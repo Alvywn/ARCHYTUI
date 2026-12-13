@@ -662,6 +662,8 @@ const SETTINGS_KEYS: &[&str] = &[
     "weather_latitude",
     "weather_longitude",
     "weather_fahrenheit",
+    "game_mode",
+    "game_mode_trigger",
     "desktop_tiles",
 ];
 
@@ -804,7 +806,7 @@ pub fn plan_settings_import(
     let mut merged = settings_pairs(&current.serialize())?;
     let mut changed_settings = 0;
     for (key, value) in imported {
-        if !SETTINGS_KEYS.contains(&key.as_str()) || protected_setting(&key) {
+        if !SETTINGS_KEYS.contains(&key.as_str()) || protected_setting(&key) || matches!(key.as_str(),"game_mode" | "game_mode_trigger") {
             continue;
         }
         let value = canonical_setting(&key, &value)?;
@@ -1122,6 +1124,19 @@ mod tests {
             .unwrap()
             .files
             .contains_key("tiles.txt"));
+    }
+
+    #[test]
+    fn game_preferences_export_but_import_preserves_local_consent() {
+        let source=Settings::parse("game_mode=true\ngame_mode_trigger=auto");
+        let bytes=encode_settings_bundle(&source, files()).unwrap();
+        let text=std::str::from_utf8(&bytes).unwrap();
+        assert!(text.contains("game_mode=true") && text.contains("game_mode_trigger=auto"));
+        let bundle=parse_bundle(&bytes).unwrap();
+        let local=Settings::parse("");
+        let plan=plan_settings_import(&bundle,&local).unwrap();
+        assert!(!plan.settings.game_mode && !plan.settings.game_mode_auto);
+        assert_eq!(Settings::parse(&source.serialize()),source);
     }
 
     #[test]

@@ -167,8 +167,6 @@ impl Drop for ExitGuard {
 fn main() {
     let args = parse_args();
 
-    let game_enabled = !args.safe_mode && (args.game_mode || args.game_mode_auto);
-    if game_enabled { nacre_platform::gamemode::enable_pausable_wmi(); }
     nacre_platform::wins::tracker::set_enabled(!args.safe_mode);
     nacre_platform::input::set_suspended(args.safe_mode);
     unsafe {
@@ -207,6 +205,8 @@ fn main() {
 
     prefs::init();
     let pref = prefs::get();
+    let game_trigger = nacre_core::gamemode::session_trigger(args.safe_mode, args.game_mode, args.game_mode_auto, pref.game_mode, pref.game_mode_auto);
+    if game_trigger.is_some() { nacre_platform::gamemode::enable_pausable_wmi(); }
     let host = match nacre_ui::host::Host::new() {
         Ok(h) => h,
         Err(e) => {
@@ -329,11 +329,11 @@ fn main() {
     }
 
 
-    if game_enabled {
+    if let Some(automatic) = game_trigger {
 
         register_game_components();
         if let Some((hwnd, _)) = &demo { gamemode::register_demo(*hwnd); }
-        gamemode::init(main_hwnd, args.game_mode_auto);
+        gamemode::init(main_hwnd, automatic);
     }
     unsafe {
         let mut msg = MSG::default();

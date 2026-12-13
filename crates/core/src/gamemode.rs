@@ -1,5 +1,10 @@
 use std::time::Duration;
 
+/// Return the session trigger (true for automatic detection), or disable the controller.
+pub fn session_trigger(safe: bool, manual_flag: bool, auto_flag: bool, enabled: bool, automatic: bool) -> Option<bool> {
+    if safe { None } else if auto_flag { Some(true) } else if manual_flag { Some(false) } else { enabled.then_some(automatic) }
+}
+
 const ENTER_DELAY: Duration = Duration::from_secs(1);
 const EXIT_DELAY: Duration = Duration::from_secs(2);
 const MIN_TRANSITION_INTERVAL: Duration = Duration::from_secs(2);
@@ -180,6 +185,15 @@ mod tests {
             fullscreen,
             Override::Auto,
         )
+    }
+
+    #[test]
+    fn flags_override_local_preferences_and_safe_mode_wins() {
+        assert_eq!(session_trigger(false,false,false,false,true),None);
+        assert_eq!(session_trigger(false,false,false,true,true),Some(true));
+        assert_eq!(session_trigger(false,true,false,true,true),Some(false));
+        assert_eq!(session_trigger(false,true,true,false,false),Some(true));
+        assert_eq!(session_trigger(true,true,true,true,true),None);
     }
 
     #[test]
