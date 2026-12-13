@@ -1,3 +1,4 @@
+pub(crate) mod diagnostics;
 mod hotkey;
 pub(crate) mod rules;
 pub use hotkey::{hotkey_conflict, owns_hotkey, select_hotkey};
@@ -86,6 +87,7 @@ pub fn register(name: &'static str, pause: fn(), resume: fn()) {
     });
     if added && is_active() {
         pause();
+        diagnostics::line(|| format!("paused={name}"));
     }
 }
 
@@ -212,6 +214,7 @@ pub fn reset_observations() {
 
 pub fn evaluate() {
     let before = (is_active(), wait_reason());
+    let mut identity = None;
     let desired = CONTROLLER.with(|controller| {
         let mut controller = controller.borrow_mut();
         let controller = controller.as_mut()?;
@@ -221,15 +224,16 @@ pub fn evaluate() {
             (NotificationState::Unknown, false)
         };
 
-        let window_match = controller.override_mode == Override::Auto
-            && !controller.rules.items().is_empty()
-            && nacre_platform::gamemode::foreground_identity().is_some_and(|(class, title)| {
-                controller
-                    .rules
-                    .items()
-                    .iter()
-                    .any(|r| r.matches(&class, &title, false))
-            });
+        if controller.override_mode == Override::Auto && !controller.rules.items().is_empty() {
+            identity = nacre_platform::gamemode::foreground_identity();
+        }
+        let window_match = identity.as_ref().is_some_and(|(class, title)| {
+            controller
+                .rules
+                .items()
+                .iter()
+                .any(|r| r.matches(class, title, false))
+        });
         controller.waiting = None;
         if !is_active()
             && (controller.override_mode == Override::ForceOn
@@ -242,22 +246,18 @@ pub fn evaluate() {
                 return None;
             }
         }
-        Some(
-            controller
-                .mode
-                .evaluate(Input {
-                    notification,
-                    foreground_fullscreen,
-                    window_match,
-                    override_mode: controller.override_mode,
-                    now: controller.start.elapsed(),
-                })
-                .state,
-        )
+        Some(controller.mode.evaluate(Input {
+            notification,
+            foreground_fullscreen,
+            window_match,
+            override_mode: controller.override_mode,
+            now: controller.start.elapsed(),
+        }))
     });
     match desired {
-        Some(State::Active) if !is_active() => {
+        Some(decision) if decision.state == State::Active && !is_active() => {
             if nacre_platform::gamemode::try_pause_background() {
+                diagnostics::transition(decision, identity.as_ref());
                 rules::cancel_pending();
                 set_active(true);
             } else {
@@ -269,7 +269,8 @@ pub fn evaluate() {
                 });
             }
         }
-        Some(State::Inactive) if is_active() => {
+        Some(decision) if decision.state == State::Inactive && is_active() => {
+            diagnostics::transition(decision, identity.as_ref());
             nacre_platform::gamemode::resume_background();
             set_active(false);
         }
@@ -281,7 +282,15 @@ pub fn evaluate() {
             RetryTimer::sync(&mut c.retry, c.hwnd, need);
         }
     });
-    if before != (is_active(), wait_reason()) {
+    let waiting = wait_reason();
+    if before.1 != waiting {
+        if let Some(reason) = waiting {
+            diagnostics::line(|| format!("waiting={reason}"));
+        } else {
+            diagnostics::line(|| "waiting cleared".into());
+        }
+    }
+    if before != (is_active(), waiting) {
         crate::mainwin::update_game_tip();
         crate::controlcenter::update_game_status();
     }
@@ -366,10 +375,12 @@ fn set_active(active: bool) {
     if active {
         for component in components {
             (component.pause)();
+            diagnostics::line(|| format!("paused={}", component.name));
         }
     } else {
         for component in components.into_iter().rev() {
             (component.resume)();
+            diagnostics::line(|| format!("resumed={}", component.name));
         }
     }
 }

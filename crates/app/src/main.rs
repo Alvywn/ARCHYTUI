@@ -67,6 +67,7 @@ struct Args {
     glass: Option<Tier>,
     exit_after: Option<u32>,
     safe_mode: bool,
+    debug_game: bool,
     debug_smart: bool,
     debug_tray: bool,
     game_mode: bool,
@@ -101,6 +102,7 @@ fn parse_args() -> Args {
         }),
         exit_after: v.iter().position(|a| a == "--exit-after").and_then(|i| v.get(i + 1)).and_then(|s| s.parse().ok()),
         safe_mode: v.iter().any(|a| a == "--safe-mode"),
+        debug_game: v.iter().any(|a| a == "--debug-game"),
         debug_smart: v.iter().any(|a| a == "--debug-smart"),
         debug_tray: v.iter().any(|a| a == "--debug-tray"),
         game_mode: v.iter().any(|a| a == "--game-mode"),
@@ -181,6 +183,7 @@ fn main() {
         single_instance::Role::Primary(m, e) => (m, e),
     };
     let _keep = mutex;
+    gamemode::diagnostics::configure(args.debug_game && !args.safe_mode);
     log::line("start", &format!("hide={} demo={} safe={} debug_smart={} debug_tray={}", args.hide_taskbar, args.demo_surface, args.safe_mode, args.debug_smart, args.debug_tray));
 
     taskbar::recover_leftover(&paths::marker());

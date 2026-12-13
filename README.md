@@ -118,6 +118,7 @@ Every part of ARCHYT is independent. Keep only the pieces you like:
 | Deck | *Settings → Deck → Enable Deck* |
 | Visor | *Settings → Visor → Enable Visor* |
 | Rail | *Settings → Rail → Enable Rail* |
+| Game Mode | *Settings → General → Game Mode* (off by default, manual trigger). Restart ARCHYT after changing the enable switch or trigger. |
 | Desktop tiles | *Settings → Desktop widgets → Desktop tiles* (off by default) |
 | Widgets | Right‑click a widget → *Remove Widget* |
 | Weather network access | *Settings → Widgets → Allow online weather widget* (off by default) |
@@ -477,6 +478,14 @@ Settings live in `%APPDATA%\ARCHYT\settings.cfg` (plain `key=value`), next to `p
 - **Phone can’t open the Send link** — same Wi‑Fi on both? Allow ARCHYT in Windows Firewall for Private networks.
 - **Wi‑Fi menu shows only saved networks** — Windows needs *Location* allowed before apps can see nearby networks.
 - **A hotkey does nothing** — another program owns the shortcut (see `archyt.log`).
+
+**Game Mode limitations.** Exclusive D3D fullscreen can trigger Auto. For a borderless game, use manual control or add its foreground window under **My games**. Rules match the window class exactly and can require a case-sensitive substring of the title. ARCHYT checks window metadata without injecting code or reading game process memory. Compatibility with every anti-cheat system is not guaranteed.
+
+An enabled global Game Mode hotkey reserves its combination in Windows and consumes it before the game can receive it, even while Game Mode is active. Leave the hotkey off if your game uses that combination. Fixed-mode bars keep their appbar reservations, so a game sized to the work area may leave a gap. CPU claims require measured values from comparable runs. Record the game, settings, sample duration and average ARCHYT CPU load.
+
+| Measurement | Game Mode off | Game Mode active |
+|---|---|---|
+| Average ARCHYT CPU (%) | — | — |
 
 **Desktop tile limits.** A profile holds up to 60 tiles and each folder holds up to 30 applications. Win+D visibility depends on the Windows Shell and the desktop window order. To add the first tile from Explorer, choose **Add tile → Drag from Explorer** and drop a local EXE or shortcut onto the temporary window. Existing tiles also accept drops. Imported and dropped applications ask for confirmation on first launch. Settings exports with tiles can include absolute paths and user names.
 

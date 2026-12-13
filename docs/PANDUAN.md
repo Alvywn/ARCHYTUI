@@ -337,6 +337,17 @@ Berkas konfigurasi ada di folder `%APPDATA%\ARCHYT`:
 Widgets, maupun overlay opsional lainnya. Variabel lingkungan `NACRE_CONFIG_DIR` memakai folder konfigurasi lain
 (sekaligus menjadi instance terpisah).
 
+### Mode Game
+
+1. Buka **Pengaturan → Umum → Mode Game**. Pilih pemicu manual atau otomatis dan mulai ulang setelah mengubah sakelar fitur atau pemicu. Flag sesi `--game-mode` dan `--game-mode-auto` mengesampingkan pilihan tersimpan. Safe mode menonaktifkan pengendali.
+2. Untuk game borderless, buka **Game saya → Tambahkan jendela aktif** saat Mode Game nonaktif. Alihkan fokus ke game dalam lima detik. Setelah jendela diambil, sisakan bagian judul yang stabil, atau kosongkan kolom untuk mencocokkan class saja. Periksa class dan judul pada konfirmasi sebelum menyimpan. **Hapus aturan** membuka daftar aturan tersimpan.
+3. Auto menerima fullscreen D3D atau aturan jendela yang cocok. Class harus sama persis dan potongan judul peka huruf besar/kecil. Aturan class saja dapat ikut cocok dengan aplikasi lain yang memakai class sama. Batas lokalnya 32 aturan, 255 karakter class dan 128 karakter potongan judul. Auto menunggu sinyal masuk stabil selama 1 detik dan sinyal keluar selama 2 detik.
+4. Gunakan tile Quick Panel, klik kiri ikon tray, atau hotkey opsional untuk kontrol manual. Status **Menunggu** menyertakan alasan. Klik lagi untuk membatalkan permintaan. Hotkey global mengambil kombinasi tombol dari game. Pilih **Mati** jika kombinasi tersebut diperlukan game.
+
+**Diagnostik.** Mulai sesi baru dengan `archyt.exe --game-mode-auto --debug-game`, reproduksi transisi, lalu cari `game-debug` di `archyt.log` dalam direktori data ARCHYT. Batasnya 200 baris per sesi. Log merekam alasan perubahan status, penundaan, dan komponen yang dijeda atau dilanjutkan. Jika deteksi aturan mengambil identitas jendela, baris transisi dapat memuat class dan judul. Teks dibatasi panjangnya dan karakter kontrol di-escape. Periksa judul sebelum membagikan log. Matikan diagnostik dengan menjalankan sesi berikutnya tanpa flag.
+
+**Batasan.** Appbar mode Tetap tetap terdaftar. Kompatibilitas semua anti-cheat dan perubahan CPU saat bermain memerlukan pengujian pada perangkat yang digunakan.
+
 ### Ubin Desktop
 
 Aktifkan **Pengaturan → Widget desktop → Ubin desktop**, lalu pilih **Tambah ubin**. Untuk memakai Explorer, pilih **Seret dari Explorer** dan letakkan berkas lokal `.exe` atau `.lnk` pada area sementara. Ubin yang sudah ada juga menerima berkas. Setiap berkas yang diterima menjadi ubin baru di monitor tujuan, hingga batas 60 ubin. Target hasil seret meminta konfirmasi saat pertama dibuka. Untuk memakai path UNC, pilih berkas secara eksplisit lewat dialog.
