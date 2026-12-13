@@ -63,3 +63,28 @@ Gunakan **`tiles.txt` terpisah dan berversi** di direktori data ARCHYT. Header `
 | `cargo build --release` | Lulus. |
 
 Langkah ini mengubah dokumen inventaris saja. Hasil otomatis di atas memeriksa baseline kode.
+
+## Implementasi Langkah 3
+
+Di Settings → Widget desktop, aktifkan **Ubin desktop**, lalu pilih **Tambah ubin**. Dua sumbernya adalah file aplikasi atau pintasan melalui dialog dan daftar aplikasi terpasang Windows. Klik kiri membuka aplikasi. Klik kanan menampilkan Buka, Edit ukuran dan posisi, Ubah nama ubin, dan Hapus ubin. Dalam mode edit, geser bagian tengah ubin untuk memindahkannya atau tarik salah satu dari delapan pegangan. Escape dan klik luar menutup edit. Kontrol edit menerima fokus hanya setelah pengguna memilih Edit.
+
+- `crates/app/src/desktop_tiles.rs` mengelola host non-topmost per monitor terisi, dengan satu target Composition dan region klik gabungan rect ubin. Penggeseran z-order tetap memakai aturan desktop bawah. Klik biasa tidak mengaktifkan host. Ubin baru mencari ruang kosong di monitor kursor sebelum memakai posisi cadangan. Perpindahan lintas monitor memakai DPI host tujuan. Perubahan DPI, layar, dan resume daya memakai debounce yang sudah ada.
+- Posisi, nama dan ukuran disimpan ke `tiles.txt` melalui file sementara. Header rusak atau versi yang tidak didukung menyebabkan inisialisasi dibatalkan, sehingga file tidak tertimpa oleh keadaan kosong. Ubin yang kehilangan monitor dipasang pada work area tujuan melalui clamp core. Modul ini tidak memakai pengaturan visibilitas ikon desktop Windows.
+- `crates/platform/src/desktop_tiles.rs` menangani dialog yang tidak mengurai pintasan, host dan region Win32, serta worker ikon. Cache ikon meminta 32/64/128/256 piksel sesuai kebutuhan, memakai ukuran bitmap aktual, dan membatasi cache berdasarkan biaya piksel. Ekstraksi latar belakang dibatasi pada executable drive tetap yang lolos pengecekan reparse serta ikon AppsFolder yang tersedia di cache Shell. Pintasan dan UNC memakai ikon generik agar preview tidak menyelesaikan target jaringan. Klik pengguna menyerahkan target yang dikonfirmasi ke Shell, termasuk pintasan sebagai file `.lnk`. Jalur ubin tidak menjalankan pencarian task berdasarkan nama executable dan tidak mencatat path target.
+- `crates/core/src/settings.rs` dan `i18n.rs` menyimpan toggle default mati dan teks Indonesia/English. Mode aman menonaktifkan modul. Callback Mode Game menutup popup, melepaskan capture, menghentikan worker ikon, dan menyembunyikan host. Resume menempatkan ulang host dan menampilkannya tanpa aktivasi. `input.rs` menambahkan ID pesan dismissal opt-in untuk popup ubin, termasuk pergantian pemilik, melalui hook yang sudah ada.
+- Folder, drop dari Explorer, dan impor/ekspor ubin berada pada langkah selanjutnya. Model sudah dapat menolak target yang tidak valid dan menandai target tak terkonfirmasi. Jika entri tak terkonfirmasi ada di penyimpanan lokal, ubin aplikasi meminta persetujuan sebelum dibuka. UI impor belum tersedia.
+
+### Uji Windows yang masih diperlukan
+
+- Uji urutan host terhadap wallpaper, ikon Explorer, jendela aplikasi, dan widget saat Win+D, Scene, sleep/resume, dan penghentian paksa ARCHYT.
+- Uji DPI 100%/150%, drag lintas monitor, monitor negatif atau dicabut, serta klik pada ruang kosong di antara ubin. Ukur beban pada 60 ubin.
+- Uji buka EXE dan peluncuran `.lnk`, delapan pegangan, Escape, klik di luar, konflik antar-popup, dan pemulihan setelah Mode Game. Periksa juga tidak ada ubin pada default mati dan safe mode.
+
+### Hasil otomatis Langkah 3
+
+| Perintah | Hasil |
+|---|---|
+| `cargo check --workspace` | Lulus. |
+| `cargo test --workspace` | 332 lulus, 2 diabaikan, 0 gagal. Tes baru mencakup toggle opt-in dan penempatan awal tanpa tumpang tindih bila ruang tersedia. |
+| `cargo clippy --workspace --all-targets` | Lulus dengan jumlah peringatan per target sama dengan baseline. |
+| `cargo build --release` | Lulus. |

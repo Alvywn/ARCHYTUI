@@ -47,7 +47,13 @@ unsafe fn activate_aumid(aumid: &str) -> bool {
     mgr.ActivateApplication(&HSTRING::from(aumid), PCWSTR::null(), AO_NONE).is_ok()
 }
 
+
 unsafe fn exec_apps_folder_rel(rel: &str) -> bool {
+    // SAFETY: The implementation owns all COM strings and shell PIDLs used by the call.
+    unsafe { exec_apps_folder_rel_with_log(rel, true) }
+}
+
+unsafe fn exec_apps_folder_rel_with_log(rel: &str, log_target: bool) -> bool {
     if rel.contains('!') && activate_aumid(rel) {
         return true;
     }
@@ -68,12 +74,22 @@ unsafe fn exec_apps_folder_rel(rel: &str) -> bool {
     let ok = ShellExecuteExW(&mut sei);
     CoTaskMemFree(Some(pidl as *const _));
     if let Err(e) = &ok {
-        crate::log::line("launch", &format!("AppsFolder gagal '{rel}': {e}"));
+        if log_target {
+            crate::log::line("launch", &format!("AppsFolder gagal '{rel}': {e}"));
+        } else {
+            crate::log::line("tiles", "shell could not open the installed app");
+        }
     }
     ok.is_ok()
 }
 
+
 unsafe fn exec_file_verb(file: &str, params: &str, show_cmd: i32, runas: bool) {
+    // SAFETY: The implementation keeps the file, parameter and directory buffers live.
+    unsafe { exec_file_verb_with_log(file, params, show_cmd, runas, true); }
+}
+
+unsafe fn exec_file_verb_with_log(file: &str, params: &str, show_cmd: i32, runas: bool, log_target: bool) {
     let file_w = HSTRING::from(file);
     let params_w = HSTRING::from(params);
     let dir_str = Path::new(file)
@@ -93,7 +109,11 @@ unsafe fn exec_file_verb(file: &str, params: &str, show_cmd: i32, runas: bool) {
         ..Default::default()
     };
     if let Err(e) = ShellExecuteExW(&mut sei) {
-        crate::log::line("launch", &format!("ShellExecuteExW gagal '{file}' (runas={runas}): {e}"));
+        if log_target {
+            crate::log::line("launch", &format!("ShellExecuteExW gagal '{file}' (runas={runas}): {e}"));
+        } else {
+            crate::log::line("tiles", "shell could not open the selected file");
+        }
         if !runas {
             ShellExecuteW(
                 None,
@@ -206,6 +226,28 @@ pub fn open(path: &str) {
             open_real_exe(&path);
         } else {
             exec_file_verb(&path, "", SW_SHOWNORMAL.0, false);
+        }
+    });
+}
+
+
+/// Open the confirmed tile's exact target through the Shell, with no arguments,
+/// elevated verb, task-name lookup, or target path in the diagnostic log.
+pub fn open_tile(target: &nacre_core::tiles::AppTarget) {
+    if target.trust() != nacre_core::tiles::Trust::Trusted {
+        return;
+    }
+    let path = target.value().to_string();
+    off_thread(move || {
+        const APPS: &str = "shell:AppsFolder\\";
+        let apps_folder = path.get(..APPS.len()).is_some_and(|prefix| prefix.eq_ignore_ascii_case(APPS));
+        // SAFETY: The worker initialized COM. The target is validated core data,
+        // and the Shell helpers retain their buffers and release any PIDL they acquire.
+        unsafe {
+            if apps_folder && exec_apps_folder_rel_with_log(&path[APPS.len()..], false) {
+                return;
+            }
+            exec_file_verb_with_log(&path, "", SW_SHOWNORMAL.0, false, false);
         }
     });
 }

@@ -21,7 +21,29 @@ impl Lang {
     pub const ALL: [Lang; 2] = [Lang::Id, Lang::En];
 }
 
+
 const EN: &[(&str, &str)] = &[
+    ("Ubin desktop", "Desktop tiles"),
+    ("Aktifkan Ubin desktop terlebih dahulu.", "Enable Desktop tiles first."),
+    ("Tambah ubin", "Add tile"),
+    ("Pilih sumber ubin", "Choose a tile source"),
+    ("Pilih aplikasi terpasang", "Choose installed app"),
+    ("Pilih berkas aplikasi", "Choose application file"),
+    ("Aplikasi atau pintasan", "Applications or shortcuts"),
+    ("Edit ukuran dan posisi", "Edit size and position"),
+    ("Ubah nama ubin", "Rename tile"),
+    ("Nama ubin", "Tile name"),
+    ("Hapus ubin", "Remove tile"),
+    ("Buka ubin ini?", "Open this tile?"),
+    ("Target ini belum dikonfirmasi.", "This target has not been confirmed."),
+    ("Batas 60 ubin tercapai.", "The 60 tile limit has been reached."),
+    ("Berkas ubin tidak dapat dibaca atau disimpan.", "The tiles file could not be read or saved."),
+    ("Target ubin tidak valid atau tidak tersedia.", "The tile target is invalid or unavailable."),
+    ("Mode edit ubin", "Tile edit mode"),
+    ("Seret ubin atau pegangannya. Tekan Esc untuk keluar.", "Drag the tile or its handles. Press Esc to exit."),
+    ("Ubin desktop tidak tersedia dalam mode aman.", "Desktop tiles are unavailable in safe mode."),
+    ("Indeks aplikasi belum siap. Coba lagi sebentar.", "The app list is loading. Try again shortly."),
+
     ("Ekspor tema…", "Export theme…"),
     ("Impor tema…", "Import theme…"),
     ("Kembali ke tema bawaan", "Reset appearance"),

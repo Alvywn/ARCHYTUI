@@ -1,4 +1,4 @@
-use std::sync::atomic::{AtomicIsize, AtomicU32, Ordering};
+use std::sync::atomic::{AtomicIsize, AtomicU32, AtomicUsize, Ordering};
 use windows::Win32::Foundation::{HWND, LPARAM, LRESULT, WPARAM};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, IsWindow, IsWindowVisible, PostMessageW, SetWindowsHookExW, UnhookWindowsHookEx, HHOOK,
@@ -10,6 +10,8 @@ static HOOK: AtomicIsize = AtomicIsize::new(0);
 static POPUP: AtomicIsize = AtomicIsize::new(0);
 static NOTIFY: AtomicIsize = AtomicIsize::new(0);
 static MSG: AtomicU32 = AtomicU32::new(0);
+static COOKIE: AtomicUsize = AtomicUsize::new(0);
+static EXTRA_RECT: [std::sync::atomic::AtomicI32; 4] = [const { std::sync::atomic::AtomicI32::new(0) }; 4];
 static RECT: [std::sync::atomic::AtomicI32; 4] = [const { std::sync::atomic::AtomicI32::new(0) }; 4];
 
 fn unhook_now() {
@@ -49,16 +51,14 @@ unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             // SAFETY: Per Win32 `LowLevelMouseProc` contract, when `code >= 0`, `lp` points to a
             // valid `MSLLHOOKSTRUCT` for the duration of the callback.
             let pt = (*(lp.0 as *const MSLLHOOKSTRUCT)).pt;
-            let (l, t, r, b) = (
-                RECT[0].load(Ordering::Relaxed),
-                RECT[1].load(Ordering::Relaxed),
-                RECT[2].load(Ordering::Relaxed),
-                RECT[3].load(Ordering::Relaxed),
-            );
-            let inside = pt.x >= l && pt.x < r && pt.y >= t && pt.y < b;
+
+            let inside = [&RECT, &EXTRA_RECT].iter().any(|bounds| {
+                let [left, top, right, bottom] = bounds.each_ref().map(|value| value.load(Ordering::Relaxed));
+                pt.x >= left && pt.x < right && pt.y >= top && pt.y < bottom
+            });
             if !inside {
                 let packed = ((pt.y as i16 as u16 as u32) << 16) | (pt.x as i16 as u16 as u32);
-                let _ = PostMessageW(Some(notify_hwnd), MSG.load(Ordering::Acquire), WPARAM(0), LPARAM(packed as isize));
+                let _ = PostMessageW(Some(notify_hwnd), MSG.load(Ordering::Acquire), WPARAM(COOKIE.load(Ordering::Acquire)), LPARAM(packed as isize));
                 return LRESULT(1);
             }
         }
@@ -76,15 +76,37 @@ pub fn set_suspended(suspended: bool) {
     }
 }
 
+
 pub fn begin_dismiss(rect: (i32, i32, i32, i32), popup: isize, notify: isize, msg: u32) {
+    begin_dismiss_with_cookie(rect, None, popup, notify, msg, 0);
+}
+
+/// Opt-in identity for asynchronous dismissal and popup replacement. Legacy callers still receive WPARAM(0).
+pub fn begin_dismiss_with_cookie(rect: (i32, i32, i32, i32), extra: Option<(i32, i32, i32, i32)>, popup: isize, notify: isize, msg: u32, cookie: usize) {
     if SUSPENDED.load(Ordering::Acquire) {
         return;
     }
     unhook_now();
+
+    let previous_cookie = COOKIE.swap(cookie, Ordering::AcqRel);
+    let previous_popup = POPUP.load(Ordering::Acquire);
+    let previous_notify = NOTIFY.load(Ordering::Acquire);
+    if previous_cookie != 0 && previous_popup != 0 && previous_popup != popup && previous_notify != 0 {
+        // SAFETY: Previous notification target is an opaque HWND. The posted message
+        // carries only an identity and never raw pointer data.
+        unsafe {
+            let _ = PostMessageW(Some(HWND(previous_notify as *mut _)), MSG.load(Ordering::Acquire), WPARAM(previous_cookie), LPARAM(0));
+        }
+    }
     RECT[0].store(rect.0, Ordering::Relaxed);
     RECT[1].store(rect.1, Ordering::Relaxed);
     RECT[2].store(rect.2, Ordering::Relaxed);
+
     RECT[3].store(rect.3, Ordering::Relaxed);
+    let (left, top, right, bottom) = extra.unwrap_or_default();
+    for (slot, value) in EXTRA_RECT.iter().zip([left, top, right, bottom]) {
+        slot.store(value, Ordering::Relaxed);
+    }
     MSG.store(msg, Ordering::Release);
     NOTIFY.store(notify, Ordering::Release);
     POPUP.store(popup, Ordering::Release);

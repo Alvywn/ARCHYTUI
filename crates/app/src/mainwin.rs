@@ -122,6 +122,7 @@ fn reconcile_monitors() {
     }
     let moved = nacre_platform::monitor::recover_offscreen_windows();
     crate::widgets::monitor_configuration_changed();
+    crate::desktop_tiles::reconcile();
     crate::stage::monitor_configuration_changed();
     crate::mission::close();
     crate::hotcorners::raise();
@@ -285,6 +286,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
     match msg {
         WM_POWERBROADCAST => {
             crate::gamemode::reset_observations();
+            if matches!(wp.0, 7 | 18) && crate::desktop_tiles::has_hosts() { debounce_monitor_reconcile(hwnd); }
             DefWindowProcW(hwnd, msg, wp, lp)
         }
         WM_TIMER if wp.0 == crate::gamemode::TIMER => {
@@ -323,6 +325,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         crate::updates::WM_DISMISS => { crate::updates::dismiss(); LRESULT(0) }
         crate::updates::WM_PROGRESS => { crate::updates::on_progress(wp.0, lp.0.max(0) as usize); LRESULT(0) }
         crate::prefs::WM_PREFS => {
+            crate::desktop_tiles::sync_preferences();
             apply_autostart();
             if TAKEOVER_ALLOWED.load(Ordering::Relaxed) {
                 let p = crate::prefs::get();

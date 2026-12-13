@@ -734,6 +734,69 @@ pub fn px_to_dip(px: i32, dpi: u32) -> i32 {
     rounded.clamp(i64::from(i32::MIN), i64::from(i32::MAX)) as i32
 }
 
+/// Returns the monitor's usable rectangle in work-area-relative DIP.
+pub fn work_area_dip(work: MonitorRect, dpi: (u32, u32)) -> MonitorRect {
+    let extent = |start: i32, end: i32, dpi: u32| {
+        let dip = (i64::from(end) - i64::from(start)) * 96 / usable_dpi(dpi);
+        dip.clamp(0, i64::from(i32::MAX)) as i32
+    };
+    MonitorRect {
+        left: 0,
+        top: 0,
+        right: extent(work.left, work.right, dpi.0),
+        bottom: extent(work.top, work.bottom, dpi.1),
+    }
+}
+
+/// Find a free starting rectangle by trying the work-area margin and the edges
+/// of existing tiles. The number of candidates is bounded by MAX_TILES.
+pub fn initial_position(size: Size, work: MonitorRect, occupied: &[Rect]) -> Option<Rect> {
+    const MARGIN: i32 = 12;
+    let bounds = fit_in_work_area(
+        Rect {
+            x: work.left.saturating_add(MARGIN),
+            y: work.top.saturating_add(MARGIN),
+            width: size.width,
+            height: size.height,
+        },
+        work,
+    )?;
+    let occupied = &occupied[..occupied.len().min(MAX_TILES)];
+    let mut columns = vec![bounds.x];
+    let mut rows = vec![bounds.y];
+    for rect in occupied {
+        let edge_x = rect.x.saturating_add(rect.width).saturating_add(MARGIN);
+        let edge_y = rect.y.saturating_add(rect.height).saturating_add(MARGIN);
+        if edge_x >= work.left && edge_x <= work.right - bounds.width {
+            columns.push(edge_x);
+        }
+        if edge_y >= work.top && edge_y <= work.bottom - bounds.height {
+            rows.push(edge_y);
+        }
+    }
+    columns.sort_unstable();
+    columns.dedup();
+    rows.sort_unstable();
+    rows.dedup();
+    for y in rows {
+        for &x in &columns {
+            let candidate = Rect { x, y, ..bounds };
+            if occupied.iter().all(|r| !rects_overlap(candidate, *r)) {
+                return Some(candidate);
+            }
+        }
+    }
+    // A packed desktop still accepts the tile at a visible location.
+    Some(bounds)
+}
+
+fn rects_overlap(a: Rect, b: Rect) -> bool {
+    let within = |a: i32, aw: i32, b: i32, bw: i32| {
+        i64::from(a) < i64::from(b) + i64::from(bw) && i64::from(b) < i64::from(a) + i64::from(aw)
+    };
+    within(a.x, a.width, b.x, b.width) && within(a.y, a.height, b.y, b.height)
+}
+
 /// Place a work-area-relative DIP rect on its saved monitor or on a usable fallback.
 pub fn place_tile<'a>(tile: &Tile, monitors: &[Monitor<'a>]) -> Option<Placement<'a>> {
     let place = |monitor: &Monitor<'a>| {
@@ -742,19 +805,7 @@ pub fn place_tile<'a>(tile: &Tile, monitors: &[Monitor<'a>]) -> Option<Placement
         }
         let r = monitor.work_px;
         let (dpi_x, dpi_y) = monitor.dpi;
-        let extent = |start: i32, end: i32, dpi: u32| {
-            let dip = (i64::from(end) - i64::from(start)) * 96 / usable_dpi(dpi);
-            dip.min(i64::from(i32::MAX)) as i32
-        };
-        let bounds_dip = fit_in_work_area(
-            tile.bounds,
-            MonitorRect {
-                left: 0,
-                top: 0,
-                right: extent(r.left, r.right, dpi_x),
-                bottom: extent(r.top, r.bottom, dpi_y),
-            },
-        )?;
+        let bounds_dip = fit_in_work_area(tile.bounds, work_area_dip(r, (dpi_x, dpi_y)))?;
         // Convert edges once to keep the rounded pixel rect inside the monitor's work area.
         let edge = |origin: i32, limit: i32, dip: i32, dpi: u32| {
             (i64::from(origin) + (i64::from(dip) * usable_dpi(dpi) + 48) / 96).min(i64::from(limit))
@@ -1239,6 +1290,29 @@ mod tests {
         let max =
             resize_from_handle(BASE, Handle::Left, Point { x: i32::MIN, y: 0 }, WORK).unwrap();
         assert_eq!(max.width, 600);
+    }
+
+    #[test]
+
+    fn initial_positions_avoid_overlap_on_the_same_monitor() {
+        let work = MonitorRect {
+            left: 0,
+            top: 0,
+            right: 408,
+            bottom: 360,
+        };
+        let size = Size {
+            width: 110,
+            height: 86,
+        };
+        let mut previous = Vec::new();
+        for _ in 0..9 {
+            let next = initial_position(size, work, &previous).unwrap();
+            assert!(previous.iter().all(|r| !rects_overlap(*r, next)));
+            assert_eq!(fit_in_work_area(next, work), Some(next));
+            previous.push(next);
+        }
+        assert!(initial_position(size, MonitorRect { right: 60, ..work }, &previous).is_none());
     }
 
     #[test]

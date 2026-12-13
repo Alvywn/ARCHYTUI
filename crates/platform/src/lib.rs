@@ -6,6 +6,7 @@ pub mod brightness;
 pub mod clipboard;
 pub mod cursors;
 pub mod desktopicons;
+pub mod desktop_tiles;
 pub mod dlwatch;
 pub mod downloads;
 pub mod filesearch;

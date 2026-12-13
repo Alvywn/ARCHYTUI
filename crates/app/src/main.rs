@@ -4,6 +4,7 @@ mod controlcenter;
 mod appearance_bundle;
 mod bundle_io;
 mod dock;
+mod desktop_tiles;
 mod fx;
 mod gamemode;
 mod hud;
@@ -315,6 +316,10 @@ fn main() {
     let demo = if args.demo_surface && !args.safe_mode { demo_surface(&host).ok() } else { None };
 
     mainwin::TAKEOVER_ALLOWED.store(!args.safe_mode && !args.no_dock && !args.keep_taskbar, std::sync::atomic::Ordering::Relaxed);
+
+    if !args.safe_mode {
+        desktop_tiles::configure(&host.compositor);
+    }
     prefs::listen(main_hwnd);
     if pref.autostart {
         mainwin::apply_autostart();
@@ -339,6 +344,7 @@ fn main() {
         }
     }
     gamemode::shutdown();
+    desktop_tiles::shutdown();
     nacre_platform::wins::tracker::set_suspended(true);
     nacre_platform::input::set_suspended(true);
     updates::shutdown();
