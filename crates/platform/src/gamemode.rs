@@ -70,3 +70,36 @@ pub fn probe() -> (NotificationState, bool) {
         && crate::wins::overlap::foreground_fullscreen();
     (notification, fullscreen)
 }
+
+/// Sample only metadata of the current external foreground window.
+pub fn foreground_identity() -> Option<(String, String)> {
+    use windows::Win32::UI::WindowsAndMessaging::{
+        GetClassNameW, GetForegroundWindow, GetWindowTextW, GetWindowThreadProcessId,
+    };
+    let mut class = [0u16; 257];
+    let mut title = [0u16; 2049];
+    // SAFETY: The foreground HWND is borrowed. Both buffers are writable; no process handle is opened.
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        let mut pid = 0;
+        if hwnd.0.is_null()
+            || GetWindowThreadProcessId(hwnd, Some(&mut pid)) == 0
+            || pid == 0
+            || pid == std::process::id()
+        {
+            return None;
+        }
+        let n = GetClassNameW(hwnd, &mut class) as usize;
+        if n == 0 || n >= class.len() - 1 {
+            return None;
+        }
+        let m = GetWindowTextW(hwnd, &mut title) as usize;
+        if GetForegroundWindow() != hwnd {
+            return None;
+        }
+        Some((
+            String::from_utf16(&class[..n]).ok()?,
+            String::from_utf16_lossy(&title[..m]),
+        ))
+    }
+}

@@ -305,7 +305,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::gamemode::WM_TOGGLE => {crate::gamemode::toggle();LRESULT(0)}
         WM_HOTKEY if crate::gamemode::owns_hotkey(wp.0) => {crate::gamemode::toggle();LRESULT(0)}
-        WM_TIMER if wp.0 == crate::gamemode::TIMER || wp.0 == crate::gamemode::RETRY_TIMER => {
+        WM_TIMER if crate::gamemode::timer_live(wp.0) => {
             crate::gamemode::evaluate();
             LRESULT(0)
         }

@@ -1,3 +1,4 @@
+pub mod rules;
 use std::time::Duration;
 
 /// Return the session trigger (true for automatic detection), or disable the controller.
@@ -85,6 +86,7 @@ pub enum State {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Signal {
     ExclusiveFullscreen,
+    WindowRule,
     ForegroundNotFullscreen,
     Notification(NotificationState),
 }
@@ -108,6 +110,7 @@ pub struct Input {
     pub notification: NotificationState,
     /// Whether an eligible external foreground window covers its monitor.
     pub foreground_fullscreen: bool,
+    pub window_match: bool,
     pub override_mode: Override,
     /// Monotonic time since an arbitrary origin shared by all samples.
     pub now: Duration,
@@ -151,13 +154,15 @@ impl GameMode {
         }
 
         let signal = match input.notification {
+            _ if input.window_match => Signal::WindowRule,
             NotificationState::ExclusiveD3dFullscreen if input.foreground_fullscreen => {
                 Signal::ExclusiveFullscreen
             }
             NotificationState::ExclusiveD3dFullscreen => Signal::ForegroundNotFullscreen,
             notification => Signal::Notification(notification),
         };
-        let (target, delay) = if signal == Signal::ExclusiveFullscreen {
+        let (target, delay) = if matches!(signal, Signal::WindowRule | Signal::ExclusiveFullscreen)
+        {
             (State::Active, ENTER_DELAY)
         } else {
             (State::Inactive, EXIT_DELAY)
@@ -212,6 +217,7 @@ mod tests {
         mode.evaluate(Input {
             notification,
             foreground_fullscreen,
+            window_match: false,
             override_mode,
             now: Duration::from_millis(now_ms),
         })
@@ -407,5 +413,26 @@ mod tests {
         mode.reset_observations();
         assert_eq!(auto(&mut mode, 1_000, true).state, State::Inactive);
         assert_eq!(auto(&mut mode, 2_000, true).state, State::Active);
+    }
+    #[test]
+    fn borderless_rule_uses_entry_and_exit_delays() {
+        let mut mode = GameMode::default();
+        let mut sample = |ms, window_match| {
+            mode.evaluate(Input {
+                notification: NotificationState::Normal,
+                foreground_fullscreen: false,
+                window_match,
+                override_mode: Override::Auto,
+                now: Duration::from_millis(ms),
+            })
+        };
+        assert_eq!(sample(0, true).state, State::Inactive);
+        assert_eq!(sample(999, true).state, State::Inactive);
+        assert_eq!(
+            sample(1000, true).reason,
+            Reason::Stable(Signal::WindowRule)
+        );
+        assert_eq!(sample(1100, false).state, State::Active);
+        assert_eq!(sample(3100, false).state, State::Inactive);
     }
 }

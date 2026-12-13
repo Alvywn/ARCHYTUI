@@ -1,4 +1,5 @@
 mod hotkey;
+pub(crate) mod rules;
 pub use hotkey::{hotkey_conflict, owns_hotkey, select_hotkey};
 use nacre_core::gamemode::{GameMode, Input, NotificationState, Override, State};
 use std::cell::{Cell, RefCell};
@@ -27,7 +28,31 @@ struct Controller {
     override_mode: Override,
     automatic: bool,
     waiting: Option<&'static str>,
-    retry: bool,
+    retry: Option<RetryTimer>,
+    rules: nacre_core::gamemode::rules::Rules,
+}
+
+struct RetryTimer(HWND);
+
+impl RetryTimer {
+    fn sync(slot: &mut Option<Self>, hwnd: HWND, waiting: bool) {
+        if !waiting {
+            *slot = None;
+        } else if slot.is_none() {
+            // SAFETY: The main window owns this dedicated timer on the UI thread.
+            if unsafe { SetTimer(Some(hwnd), RETRY_TIMER, SAMPLE_MS, None) } != 0 {
+                *slot = Some(Self(hwnd));
+            }
+        }
+    }
+}
+impl Drop for RetryTimer {
+    fn drop(&mut self) {
+        // SAFETY: This guard owns the successful registration and is dropped on the same thread.
+        unsafe {
+            let _ = KillTimer(Some(self.0), RETRY_TIMER);
+        }
+    }
 }
 
 thread_local! {
@@ -101,7 +126,8 @@ pub fn init(hwnd: HWND, automatic: bool) {
             },
             automatic,
             waiting: None,
-            retry: false,
+            retry: None,
+            rules: rules::load().unwrap_or_default(),
         });
     });
     hotkey::initialize(hwnd);
@@ -166,6 +192,16 @@ pub fn automatic_enabled() -> bool {
     CONTROLLER.with(|controller| controller.borrow().as_ref().is_some_and(|c| c.automatic))
 }
 
+pub fn timer_live(id: usize) -> bool {
+    CONTROLLER.with(|slot| {
+        slot.borrow().as_ref().is_some_and(|c| match id {
+            TIMER => c.automatic,
+            RETRY_TIMER => c.retry.is_some(),
+            _ => false,
+        })
+    })
+}
+
 pub fn reset_observations() {
     CONTROLLER.with(|controller| {
         if let Some(controller) = controller.borrow_mut().as_mut() {
@@ -185,8 +221,20 @@ pub fn evaluate() {
             (NotificationState::Unknown, false)
         };
 
+        let window_match = controller.override_mode == Override::Auto
+            && !controller.rules.items().is_empty()
+            && nacre_platform::gamemode::foreground_identity().is_some_and(|(class, title)| {
+                controller
+                    .rules
+                    .items()
+                    .iter()
+                    .any(|r| r.matches(&class, &title, false))
+            });
         controller.waiting = None;
-        if !is_active() && (controller.override_mode == Override::ForceOn || foreground_fullscreen)
+        if !is_active()
+            && (controller.override_mode == Override::ForceOn
+                || foreground_fullscreen
+                || window_match)
         {
             if let Some(reason) = pause_blocker() {
                 controller.waiting = Some(reason);
@@ -200,6 +248,7 @@ pub fn evaluate() {
                 .evaluate(Input {
                     notification,
                     foreground_fullscreen,
+                    window_match,
                     override_mode: controller.override_mode,
                     now: controller.start.elapsed(),
                 })
@@ -209,6 +258,7 @@ pub fn evaluate() {
     match desired {
         Some(State::Active) if !is_active() => {
             if nacre_platform::gamemode::try_pause_background() {
+                rules::cancel_pending();
                 set_active(true);
             } else {
                 CONTROLLER.with(|slot| {
@@ -227,18 +277,8 @@ pub fn evaluate() {
     }
     CONTROLLER.with(|slot| {
         if let Some(c) = slot.borrow_mut().as_mut() {
-            let need = c.waiting.is_some() && !c.automatic;
-            if need != c.retry {
-                // SAFETY: This short-lived retry timer belongs to the controller's UI-thread window.
-                unsafe {
-                    if need {
-                        c.retry = SetTimer(Some(c.hwnd), RETRY_TIMER, SAMPLE_MS, None) != 0;
-                    } else {
-                        let _ = KillTimer(Some(c.hwnd), RETRY_TIMER);
-                        c.retry = false;
-                    }
-                }
-            }
+            let need = !is_active() && c.waiting.is_some() && !c.automatic;
+            RetryTimer::sync(&mut c.retry, c.hwnd, need);
         }
     });
     if before != (is_active(), wait_reason()) {
@@ -342,15 +382,13 @@ pub fn request_exit_on_panic() {
 }
 
 pub fn shutdown() {
+    rules::cancel_pending();
     hotkey::shutdown();
     let controller = CONTROLLER.with(|controller| controller.borrow_mut().take());
     if let Some(controller) = controller {
         // SAFETY: This timer belongs to the controller's main window on the current UI thread.
         unsafe {
             let _ = KillTimer(Some(controller.hwnd), TIMER);
-            if controller.retry {
-                let _ = KillTimer(Some(controller.hwnd), RETRY_TIMER);
-            }
         }
     }
     // Don't run resume callbacks during shutdown. Owners still perform their normal cleanup.
@@ -421,6 +459,43 @@ mod tests {
 
     fn record(digit: u32) {
         ORDER.with(|order| order.set(order.get() * 10 + digit));
+    }
+
+    #[test]
+    fn retry_timer_is_released_on_cancel_and_owner_drop() {
+        // SAFETY: Create a message-only test window on this thread, destroyed after all timers.
+        let hwnd = unsafe {
+            CreateWindowExW(
+                Default::default(),
+                w!("STATIC"),
+                w!(""),
+                Default::default(),
+                0,
+                0,
+                0,
+                0,
+                Some(HWND_MESSAGE),
+                None,
+                None,
+                None,
+            )
+        }
+        .unwrap();
+        let mut timer = None;
+        for _ in 0..2 {
+            RetryTimer::sync(&mut timer, hwnd, true);
+            assert!(timer.is_some());
+            RetryTimer::sync(&mut timer, hwnd, false);
+            // SAFETY: Verify the dedicated timer was already removed from the owned test HWND.
+            assert!(unsafe { KillTimer(Some(hwnd), RETRY_TIMER) }.is_err());
+        }
+        RetryTimer::sync(&mut timer, hwnd, true);
+        drop(timer);
+        // SAFETY: The registration guard is gone, and this thread still owns the test HWND.
+        unsafe {
+            assert!(KillTimer(Some(hwnd), RETRY_TIMER).is_err());
+            DestroyWindow(hwnd).unwrap();
+        }
     }
 
     #[test]

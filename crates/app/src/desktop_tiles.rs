@@ -1,4 +1,4 @@
-mod dialog;
+pub(crate) mod dialog;
 mod folder;
 mod gestures;
 use folder::FolderPanel;

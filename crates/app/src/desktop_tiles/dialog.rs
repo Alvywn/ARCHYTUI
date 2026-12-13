@@ -11,7 +11,7 @@ enum Field<'a> {
         title: &'static str,
         names: Vec<&'a str>,
     },
-    Text(&'a str),
+    Text(&'a str, &'static str, usize, bool),
 }
 
 enum Answer {
@@ -32,7 +32,23 @@ pub fn choose(owner: HWND, title: &'static str, names: Vec<&str>) -> Option<usiz
 }
 
 pub fn rename(owner: HWND, name: &str) -> Option<String> {
-    match run(owner, Field::Text(name))? {
+    text(
+        owner,
+        "Nama ubin",
+        name,
+        nacre_core::tiles::MAX_NAME_CHARS,
+        false,
+    )
+}
+
+pub fn text(
+    owner: HWND,
+    title: &'static str,
+    value: &str,
+    limit: usize,
+    allow_empty: bool,
+) -> Option<String> {
+    match run(owner, Field::Text(value, title, limit, allow_empty))? {
         Answer::Name(name) => Some(name),
         Answer::Index(_) => None,
     }
@@ -95,9 +111,9 @@ fn initialize(hwnd: HWND, state: &State<'_>) -> Option<()> {
             WS_VSCROLL | WINDOW_STYLE(LBS_NOTIFY as u32 | LBS_NOINTEGRALHEIGHT as u32),
             WS_EX_CLIENTEDGE,
         ),
-        Field::Text(value) => (
+        Field::Text(value, title, ..) => (
             w!("EDIT"),
-            translated("Nama ubin"),
+            translated(title),
             HSTRING::from(*value),
             WINDOW_STYLE(ES_AUTOHSCROLL as u32),
             WS_EX_CLIENTEDGE,
@@ -148,14 +164,9 @@ fn initialize(hwnd: HWND, state: &State<'_>) -> Option<()> {
                 }
                 let _ = SendMessageW(input, LB_SETCURSEL, Some(WPARAM(0)), None);
             }
-            Field::Text(_) => {
+            Field::Text(_, _, limit, _) => {
                 const EM_SETLIMITTEXT: u32 = 0x00c5;
-                let _ = SendMessageW(
-                    input,
-                    EM_SETLIMITTEXT,
-                    Some(WPARAM(nacre_core::tiles::MAX_NAME_CHARS * 2)),
-                    None,
-                );
+                let _ = SendMessageW(input, EM_SETLIMITTEXT, Some(WPARAM(limit * 2)), None);
             }
         }
         for (id, left, label, button) in [
@@ -219,13 +230,16 @@ unsafe extern "system" fn proc(hwnd: HWND, message: u32, wp: WPARAM, lp: LPARAM)
                             .filter(|&i| i < names.len())
                             .map(Answer::Index)
                     }
-                    Field::Text(_) => {
-                        let mut buffer = [0u16; nacre_core::tiles::MAX_NAME_CHARS * 2 + 1];
+                    Field::Text(_, _, limit, allow_empty) => {
+                        let mut buffer = vec![0u16; limit * 2 + 1];
                         let len = GetWindowTextW(input, &mut buffer).max(0) as usize;
-                        let name = nacre_core::tiles::sanitize_name(&String::from_utf16_lossy(
-                            &buffer[..len],
-                        ));
-                        (!name.is_empty()).then_some(Answer::Name(name))
+                        let value = String::from_utf16_lossy(&buffer[..len]);
+                        if *allow_empty {
+                            Some(Answer::Name(value))
+                        } else {
+                            let name = nacre_core::tiles::sanitize_name(&value);
+                            (!name.is_empty()).then_some(Answer::Name(name))
+                        }
                     }
                 };
                 if answer.is_some() {

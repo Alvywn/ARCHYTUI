@@ -204,6 +204,7 @@ fn main() {
     }
 
     prefs::init();
+    gamemode::rules::allow_capture(!args.safe_mode);
     let pref = prefs::get();
     let game_trigger = nacre_core::gamemode::session_trigger(args.safe_mode, args.game_mode, args.game_mode_auto, pref.game_mode, pref.game_mode_auto);
     if game_trigger.is_some() { nacre_platform::gamemode::enable_pausable_wmi(); }

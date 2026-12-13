@@ -164,6 +164,8 @@ enum Action {
     NotchShape(bool),
     WidgetStyle(u8),
     WidgetGallery,
+    GameAddWindow,
+    GameRemoveWindow,
     GameKey(nacre_core::gamemode::GameHotkey),
     GameEnabled,
     GameAuto(bool),
@@ -1363,6 +1365,8 @@ impl Win {
                         ("Ctrl+Shift+G",Action::GameKey(nacre_core::gamemode::GameHotkey::CtrlShiftG)),
                         ("Ctrl+Alt+G",Action::GameKey(nacre_core::gamemode::GameHotkey::CtrlAltG))
                     ],s.game_hotkey as usize),
+                    RowDef::Pick(prefs::tr("Game saya"),crate::gamemode::rules::button_label(),Action::GameAddWindow),
+                    RowDef::Pick(prefs::tr("Aturan jendela"),prefs::tr("Hapus aturan").into(),Action::GameRemoveWindow),
                     RowDef::Note(prefs::tr(if crate::gamemode::hotkey_conflict() {"Hotkey sedang dipakai. Pilih kombinasi lain."} else {"Hotkey dapat digunakan untuk masuk atau keluar dari Mode Game."}).into()),
                     RowDef::Note(prefs::tr("Mode Game menjeda aktivitas latar ARCHYT. Mulai ulang untuk menerapkan pilihan sesi.").into()),
                     RowDef::Note(prefs::tr("Kompatibilitas dengan semua anti-cheat belum dijamin.").into()),
@@ -2901,6 +2905,8 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::WidgetStyle(v)) => prefs::update(|s| s.widget_style = v),
                 Some(Action::BatteryPct(v)) => prefs::update(|s| s.battery_pct = v),
                 Some(Action::WidgetGallery) => crate::widgets::open_gallery(),
+                Some(Action::GameAddWindow) => { crate::gamemode::rules::start(hwnd); with_win(|w|w.render()); }
+                Some(Action::GameRemoveWindow) => crate::gamemode::rules::remove(hwnd),
                 Some(Action::GameKey(key)) => {
                     crate::gamemode::select_hotkey(key);
                     with_win(|w|w.render());
@@ -3183,7 +3189,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             });
             LRESULT(0)
         }
+        WM_TIMER if wp.0==crate::gamemode::rules::CAPTURE_TIMER => {
+            crate::gamemode::rules::tick(hwnd);
+            with_win(|w|w.render());
+            LRESULT(0)
+        }
+        WM_NCDESTROY => {
+            crate::gamemode::rules::cancel(hwnd);
+            // SAFETY: Forward the original parameters of the Settings window destruction message.
+            DefWindowProcW(hwnd,msg,wp,lp)
+        }
         WM_CLOSE_SELF => {
+            crate::gamemode::rules::cancel(hwnd);
             prefs::unlisten(hwnd);
             let win = WIN.with(|s| s.borrow_mut().take());
             drop(win);
