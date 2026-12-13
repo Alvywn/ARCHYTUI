@@ -23,6 +23,7 @@ pub mod settings;
 pub mod spotlight;
 pub mod stage;
 pub mod symbols;
+pub mod tiles;
 pub mod trash;
 pub mod tray;
 pub mod update;
