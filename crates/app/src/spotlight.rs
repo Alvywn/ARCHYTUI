@@ -1380,7 +1380,7 @@ impl Spot {
 
     fn glass_circle(&self, parent: &ContainerVisual, r: Rect) -> Option<GlassPanel> {
         let base = GlassParams::dark((r.2, r.3), r.2 / 2.0);
-        let p = GlassPanel::new(
+        let p = nacre_ui::material::glass_panel(
             &self.comp,
             parent,
             prefs::apply(base, &prefs::look(prefs::Role::Dock)),

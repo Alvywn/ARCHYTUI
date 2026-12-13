@@ -531,7 +531,7 @@ impl Cc {
     fn glass(&self, parent: &ContainerVisual, r: Rect, radius: f32) -> Option<GlassPanel> {
         let look = prefs::look(prefs::Role::Dark);
         let base = GlassParams::dark((r.2, r.3), radius);
-        let p = GlassPanel::new(&self.comp, parent, prefs::apply(base, &look)).ok()?;
+        let p = nacre_ui::material::glass_panel(&self.comp, parent, prefs::apply(base, &look)).ok()?;
         let _ = p.set_rect(r.0, r.1, r.2, r.3);
         let _ = p.set_radius(radius);
         Some(p)

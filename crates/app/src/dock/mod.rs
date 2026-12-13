@@ -458,7 +458,7 @@ impl Dock {
             let surface = host.attach(hwnd, (400.0, 120.0))?;
             let stage = host.compositor.CreateContainerVisual()?;
             surface.root.Children()?.InsertAtTop(&stage)?;
-            let mut panel = GlassPanel::new(
+            let mut panel = nacre_ui::material::glass_panel(
                 &host.compositor,
                 &stage,
                 crate::prefs::glass(

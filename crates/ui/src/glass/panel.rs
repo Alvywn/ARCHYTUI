@@ -360,6 +360,6 @@ impl GlassPanel {
 }
 
 pub fn add_panel(comp: &Compositor, parent: &ContainerVisual, p: GlassParams) -> Result<()> {
-    GlassPanel::new(comp, parent, p)?;
+    crate::material::glass_panel(comp, parent, p)?;
     Ok(())
 }

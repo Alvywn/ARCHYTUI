@@ -47,7 +47,7 @@ impl Body {
     pub fn new(comp: &Compositor, gfx: &Gfx, root: &ContainerVisual, win: (i32, i32), dpi: f32, tier: Tier) -> windows_core::Result<Body> {
         let stage = comp.CreateContainerVisual()?;
         root.Children()?.InsertAtTop(&stage)?;
-        let mut panel = GlassPanel::new(comp, &stage, glass_params(15.0 * dpi))?;
+        let mut panel = nacre_ui::material::glass_panel(comp, &stage, glass_params(15.0 * dpi))?;
         panel.set_tier(tier)?;
         let ear = (13.0 * dpi).ceil();
         let make_ear = |left: bool| -> windows_core::Result<(SpriteVisual, SpriteVisual, CompositionDrawingSurface)> {

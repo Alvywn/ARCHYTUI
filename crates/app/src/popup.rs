@@ -53,7 +53,7 @@ impl Popup {
                 None, None, Some(hi), None,
             )?;
             let surface = attach(comp, hwnd, (10.0, 10.0))?;
-            let panel = GlassPanel::new(comp, &surface.root, glass)?;
+            let panel = nacre_ui::material::glass_panel(comp, &surface.root, glass)?;
             let content = comp.CreateContainerVisual()?;
             surface.root.Children()?.InsertAtTop(&content)?;
             Ok(Popup { hwnd, surface, panel, content, rect: (0, 0, 10, 10) })

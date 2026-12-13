@@ -357,7 +357,8 @@ pub fn theme_settings(settings: &Settings) -> Result<BTreeMap<String, String>, B
 }
 
 pub fn overlay_theme_settings(current_text: &str, settings: &Settings) -> Result<String, BundleError> {
-    let replacements = theme_settings(settings)?;
+    let mut replacements = theme_settings(settings)?;
+    replacements.insert("material_style".into(), settings.material.setting_value());
     let mut seen = HashSet::new();
     let mut lines = Vec::new();
     for line in current_text.lines() {
@@ -387,22 +388,29 @@ pub fn encode_theme_bundle(settings: &Settings) -> Result<Vec<u8>, BundleError> 
         .map(|(key, value)| format!("{key}={value}"))
         .collect::<Vec<_>>()
         .join("\n");
-    encode_bundle(&Bundle {
-        bundle_type: BundleType::Theme,
-        sections: vec![BundleSection {
-            name: "appearance".into(),
-            body,
-        }],
-    })
+    let mut sections = vec![BundleSection { name: "appearance".into(), body }];
+    if !settings.material.validate() {
+        return Err(BundleError::InvalidTheme);
+    }
+    if settings.material.style != crate::material::Style::Glass {
+        sections.push(BundleSection { name: "material".into(), body: settings.material.encode() });
+    }
+    encode_bundle(&Bundle { bundle_type: BundleType::Theme, sections })
 }
 
 pub fn plan_theme_import(bundle: &Bundle, current: &Settings) -> Result<ThemePlan, BundleError> {
     if bundle.bundle_type != BundleType::Theme
-        || bundle.sections.len() != 1
+        || !(1..=2).contains(&bundle.sections.len())
         || bundle.sections[0].name != "appearance"
     {
         return Err(BundleError::InvalidTheme);
     }
+    let material = match bundle.sections.get(1) {
+        None => crate::material::Style::Glass.preset(),
+        Some(section) if section.name == "material" => crate::material::MaterialParams::decode(&section.body)
+            .map_err(|_| BundleError::InvalidTheme)?,
+        Some(_) => return Err(BundleError::InvalidTheme),
+    };
     let mut incoming = BTreeMap::new();
     for line in bundle.sections[0]
         .body
@@ -433,6 +441,7 @@ pub fn plan_theme_import(bundle: &Bundle, current: &Settings) -> Result<ThemePla
     if incoming.is_empty() {
         return Err(BundleError::InvalidTheme);
     }
+    incoming.insert("material_style".into(), material.setting_value());
     let mut merged = settings_pairs(&current.serialize())?;
     let mut changed_settings = 0;
     for (key, value) in incoming {
@@ -457,7 +466,7 @@ pub fn reset_theme(current: &Settings) -> ThemePlan {
     let defaults = settings_pairs(&Settings::default().serialize()).unwrap_or_default();
     let mut merged = current_pairs;
     let mut changed_settings = 0;
-    for key in THEME_KEYS {
+    for key in THEME_KEYS.iter().chain([&"material_style"]) {
         if let Some(value) = defaults.get(*key) {
             if merged.get(*key) != Some(value) {
                 changed_settings += 1;
@@ -577,6 +586,7 @@ pub fn parse_iconpack_bundle(bundle: &Bundle) -> Result<Vec<IconAsset>, BundleEr
 }
 
 const SETTINGS_KEYS: &[&str] = &[
+    "material_style",
     "takeover",
     "dock",
     "notch",

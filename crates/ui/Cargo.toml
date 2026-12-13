@@ -5,6 +5,7 @@ edition.workspace = true
 publish.workspace = true
 
 [dependencies]
+nacre-core = { path = "../core" }
 windows-core.workspace = true
 windows-numerics.workspace = true
 
