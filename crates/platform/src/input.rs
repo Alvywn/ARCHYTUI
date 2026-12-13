@@ -11,6 +11,7 @@ static POPUP: AtomicIsize = AtomicIsize::new(0);
 static NOTIFY: AtomicIsize = AtomicIsize::new(0);
 static MSG: AtomicU32 = AtomicU32::new(0);
 static COOKIE: AtomicUsize = AtomicUsize::new(0);
+static PASS_OUTSIDE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 static EXTRA_RECT: [std::sync::atomic::AtomicI32; 4] = [const { std::sync::atomic::AtomicI32::new(0) }; 4];
 static RECT: [std::sync::atomic::AtomicI32; 4] = [const { std::sync::atomic::AtomicI32::new(0) }; 4];
 
@@ -59,7 +60,9 @@ unsafe extern "system" fn proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRESULT {
             if !inside {
                 let packed = ((pt.y as i16 as u16 as u32) << 16) | (pt.x as i16 as u16 as u32);
                 let _ = PostMessageW(Some(notify_hwnd), MSG.load(Ordering::Acquire), WPARAM(COOKIE.load(Ordering::Acquire)), LPARAM(packed as isize));
-                return LRESULT(1);
+                if !PASS_OUTSIDE.load(Ordering::Acquire) {
+                    return LRESULT(1);
+                }
             }
         }
     }
@@ -83,11 +86,36 @@ pub fn begin_dismiss(rect: (i32, i32, i32, i32), popup: isize, notify: isize, ms
 
 /// Opt-in identity for asynchronous dismissal and popup replacement. Legacy callers still receive WPARAM(0).
 pub fn begin_dismiss_with_cookie(rect: (i32, i32, i32, i32), extra: Option<(i32, i32, i32, i32)>, popup: isize, notify: isize, msg: u32, cookie: usize) {
+    begin(rect, extra, popup, notify, msg, cookie, false);
+}
+
+/// Let the clicked control receive an outside press while the folder panel closes.
+pub fn begin_folder_dismiss(rect: (i32, i32, i32, i32), popup: isize, notify: isize, msg: u32, cookie: usize) {
+    begin(rect, None, popup, notify, msg, cookie, true);
+}
+
+fn begin(rect: (i32, i32, i32, i32), extra: Option<(i32, i32, i32, i32)>, popup: isize, notify: isize, msg: u32, cookie: usize, pass_outside: bool) {
     if SUSPENDED.load(Ordering::Acquire) {
         return;
     }
     unhook_now();
+    RECT[0].store(rect.0, Ordering::Relaxed);
+    RECT[1].store(rect.1, Ordering::Relaxed);
+    RECT[2].store(rect.2, Ordering::Relaxed);
 
+    RECT[3].store(rect.3, Ordering::Relaxed);
+    let (left, top, right, bottom) = extra.unwrap_or_default();
+    for (slot, value) in EXTRA_RECT.iter().zip([left, top, right, bottom]) {
+        slot.store(value, Ordering::Relaxed);
+    }
+    replace_owner(popup, notify, msg, cookie, pass_outside);
+    // SAFETY: `proc` is a valid `extern "system"` callback for `WH_MOUSE_LL` with matching signature.
+    if let Ok(h) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(proc), None, 0) } {
+        HOOK.store(h.0 as isize, Ordering::Release);
+    }
+}
+
+fn replace_owner(popup: isize, notify: isize, msg: u32, cookie: usize, pass_outside: bool) {
     let previous_cookie = COOKIE.swap(cookie, Ordering::AcqRel);
     let previous_popup = POPUP.load(Ordering::Acquire);
     let previous_notify = NOTIFY.load(Ordering::Acquire);
@@ -98,22 +126,10 @@ pub fn begin_dismiss_with_cookie(rect: (i32, i32, i32, i32), extra: Option<(i32,
             let _ = PostMessageW(Some(HWND(previous_notify as *mut _)), MSG.load(Ordering::Acquire), WPARAM(previous_cookie), LPARAM(0));
         }
     }
-    RECT[0].store(rect.0, Ordering::Relaxed);
-    RECT[1].store(rect.1, Ordering::Relaxed);
-    RECT[2].store(rect.2, Ordering::Relaxed);
-
-    RECT[3].store(rect.3, Ordering::Relaxed);
-    let (left, top, right, bottom) = extra.unwrap_or_default();
-    for (slot, value) in EXTRA_RECT.iter().zip([left, top, right, bottom]) {
-        slot.store(value, Ordering::Relaxed);
-    }
     MSG.store(msg, Ordering::Release);
     NOTIFY.store(notify, Ordering::Release);
     POPUP.store(popup, Ordering::Release);
-    // SAFETY: `proc` is a valid `extern "system"` callback for `WH_MOUSE_LL` with matching signature.
-    if let Ok(h) = unsafe { SetWindowsHookExW(WH_MOUSE_LL, Some(proc), None, 0) } {
-        HOOK.store(h.0 as isize, Ordering::Release);
-    }
+    PASS_OUTSIDE.store(pass_outside, Ordering::Release);
 }
 
 pub fn end_dismiss(popup: isize) {
@@ -123,5 +139,44 @@ pub fn end_dismiss(popup: isize) {
     if POPUP.compare_exchange(popup, 0, Ordering::AcqRel, Ordering::Acquire).is_ok() {
         NOTIFY.store(0, Ordering::Release);
         unhook_now();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::desktop_tiles::OwnedWindow;
+    use nacre_core::monitor::MonitorRect;
+    use windows::core::w;
+    use windows::Win32::UI::WindowsAndMessaging::*;
+
+    unsafe extern "system" fn test_window(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+        // SAFETY: Forward the original dispatcher arguments for this message-only window.
+        unsafe { DefWindowProcW(hwnd, msg, wp, lp) }
+    }
+
+    #[test]
+    fn rapid_folder_and_legacy_popup_replacement_preserves_new_owner() {
+        const DISMISS: u32 = WM_APP + 400;
+        // Only the notification queue is real. Never install a hook or show a window in the test.
+        let notice = OwnedWindow::create(w!("ArchytTestDismiss"), w!(""), Some(test_window),
+            WINDOW_EX_STYLE(0), WS_POPUP, MonitorRect {left:0,top:0,right:1,bottom:1},
+            Some(HWND_MESSAGE)).unwrap();
+        let notify = notice.hwnd().0 as isize;
+        for cookie in 1..=3 {
+            let folder = 10 + cookie as isize;
+            let other = 20 + cookie as isize;
+            replace_owner(folder, notify, DISMISS, cookie, true);
+            replace_owner(other, notify, DISMISS, 0, false);
+            let mut msg = windows::Win32::UI::WindowsAndMessaging::MSG::default();
+            // SAFETY: Read one private message for our thread-owned invisible window.
+            assert!(unsafe { PeekMessageW(&mut msg, Some(notice.hwnd()), DISMISS, DISMISS, PM_REMOVE) }.as_bool());
+            assert_eq!(msg.wParam.0, cookie);
+            end_dismiss(folder);
+            assert_eq!(POPUP.load(Ordering::Acquire), other);
+            assert!(!PASS_OUTSIDE.load(Ordering::Acquire));
+            end_dismiss(other);
+            assert_eq!(NOTIFY.load(Ordering::Acquire), 0);
+        }
     }
 }

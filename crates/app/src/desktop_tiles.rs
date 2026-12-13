@@ -1,4 +1,6 @@
 mod dialog;
+mod folder;
+use folder::FolderPanel;
 
 use crate::prefs;
 use nacre_core::monitor::MonitorRect;
@@ -35,6 +37,9 @@ const OPEN: usize = 1;
 const EDIT: usize = 2;
 const RENAME: usize = 3;
 const REMOVE: usize = 4;
+const GROUP: usize = 5;
+const REMOVE_ITEM: usize = 6;
+const EXTRACT: usize = 7;
 
 thread_local! {
     static COMPOSITOR: RefCell<Option<Compositor>> = const { RefCell::new(None) };
@@ -55,14 +60,15 @@ struct Host {
     window: OwnedWindow,
 }
 
-#[derive(PartialEq, Eq)]
+#[derive(PartialEq)]
 struct PaintKey {
     size: Size,
     dip: Size,
     dpi: u32,
     editing: bool,
     name: String,
-    icon: Option<(u32, u32)>,
+    icons: Vec<(Rect, Option<CompositionDrawingSurface>)>,
+    folder: bool,
 }
 
 struct Painted {
@@ -106,6 +112,7 @@ struct Manager {
     hosts: Vec<Host>,
     notice: OwnedWindow,
     menu: Option<Popup>,
+    panel: Option<FolderPanel>,
     editor: Option<Popup>,
     drag: Option<Drag>,
     press: Option<u64>,
@@ -413,6 +420,7 @@ impl Manager {
             monitors: Vec::new(),
             hosts: Vec::new(),
             menu: None,
+            panel: None,
             editor: None,
             drag: None,
             press: None,
@@ -532,29 +540,39 @@ impl Manager {
                     .as_ref()
                     .is_some_and(|edit| edit.tile == tile.id());
                 let relative = relative_rect(px, host.work);
-                let mut icon = None;
-                if let TileKind::App(target) = &tile.kind {
-                    if let Some(layout) = tiles::icon_layout(Size {
-                        width: dip.width,
-                        height: dip.height,
-                    }) {
-                        let request_px = tiles::dip_to_px(layout.icon.width, dpi).max(1) as u32;
-                        if target.trust() == Trust::Trusted {
-                            let key = (
-                                target.value().to_string(),
-                                tiles::preferred_icon_size(request_px),
-                            );
-                            wanted.push((key, target.clone()));
-                            icon = best_icon(
-                                &mut self.icons,
-                                target.value(),
-                                request_px,
-                                &mut self.usage,
-                            );
-                        }
-                    }
-                }
-
+                let size = Size {
+                    width: dip.width,
+                    height: dip.height,
+                };
+                let frames = match &tile.kind {
+                    TileKind::App(app) => tiles::icon_layout(size)
+                        .map(|layout| vec![(layout.icon, app)])
+                        .unwrap_or_default(),
+                    TileKind::Folder(folder) => tiles::folder_preview(size, folder.items().len())
+                        .into_iter()
+                        .flat_map(|p| p.icons)
+                        .zip(folder.items().iter().map(|item| &item.app))
+                        .collect(),
+                };
+                let icons: Vec<_> = frames
+                    .into_iter()
+                    .map(|(frame, target)| {
+                        let request_px = tiles::dip_to_px(frame.width, dpi).max(1) as u32;
+                        let graphic = if target.trust() == Trust::Trusted {
+                            wanted.push((
+                                (
+                                    target.value().to_owned(),
+                                    tiles::preferred_icon_size(request_px),
+                                ),
+                                target.clone(),
+                            ));
+                            best_icon(&mut self.icons, target.value(), request_px, &mut self.usage)
+                        } else {
+                            None
+                        };
+                        (frame, graphic)
+                    })
+                    .collect();
                 let key = PaintKey {
                     size: Size {
                         width: relative.right - relative.left,
@@ -567,7 +585,11 @@ impl Manager {
                     dpi,
                     editing,
                     name: tile.name().to_string(),
-                    icon: icon.as_ref().map(|(_, w, h)| (*w, *h)),
+                    icons: icons
+                        .iter()
+                        .map(|(frame, g)| (*frame, g.as_ref().map(|(surface, ..)| surface.clone())))
+                        .collect(),
+                    folder: matches!(tile.kind, TileKind::Folder(_)),
                 };
                 if !host
                     .painted
@@ -581,7 +603,7 @@ impl Manager {
                         dip,
                         dpi,
                     };
-                    let Ok(visual) = drawing.draw(tile, icon.as_ref(), editing) else {
+                    let Ok(visual) = drawing.draw(tile, &icons, editing) else {
                         continue;
                     };
                     host.painted.insert(tile.id(), Painted { key, visual });
@@ -654,10 +676,11 @@ impl Manager {
         if let Some(worker) = &self.worker {
             while let Ok((key, result)) = worker.reply.try_recv() {
                 self.pending.remove(&key);
-                if !self.tiles.iter().any(|tile| {
-                    matches!(&tile.kind, TileKind::App(app)
-                    if app.trust() == Trust::Trusted && app.value() == key.0)
-                }) {
+                if !self
+                    .tiles
+                    .iter()
+                    .any(|tile| folder::uses_path(tile, &key.0))
+                {
                     continue;
                 }
                 let cached = result.and_then(|bmp| {
@@ -691,6 +714,7 @@ impl Manager {
         }
         if changed {
             self.refresh();
+            self.paint_panel();
         }
     }
 
@@ -822,7 +846,7 @@ impl TileDraw<'_> {
     fn draw(
         &self,
         tile: &Tile,
-        icon: Option<&Graphic>,
+        icons: &[(Rect, Option<Graphic>)],
         editing: bool,
     ) -> windows::core::Result<ContainerVisual> {
         let comp = self.comp;
@@ -860,31 +884,14 @@ impl TileDraw<'_> {
             width: self.dip.width,
             height: self.dip.height,
         }) {
-            let frame = Rect {
-                x: tiles::dip_to_px(layout.icon.x, self.dpi),
-                y: tiles::dip_to_px(layout.icon.y, self.dpi),
-                width: tiles::dip_to_px(layout.icon.width, self.dpi).max(1),
-                height: tiles::dip_to_px(layout.icon.height, self.dpi).max(1),
-            };
-            if let Some((surface, w, h)) = icon {
-                let original = (*w).max(*h);
-                let displayed = tiles::icon_draw_size(frame.width as u32, original);
-                let w = (u64::from(displayed) * u64::from(*w) / u64::from(original)).max(1) as i32;
-                let h = (u64::from(displayed) * u64::from(*h) / u64::from(original)).max(1) as i32;
-                let visual = self.image(
-                    surface,
-                    Rect {
-                        x: frame.x + (frame.width - w) / 2,
-                        y: frame.y + (frame.height - h) / 2,
-                        width: w,
-                        height: h,
-                    },
-                )?;
-                children.InsertAtTop(&visual)?;
-            } else if let Some(visual) =
-                self.label("▣", frame, (frame.height * 2 / 3).clamp(12, 64), true)?
-            {
-                children.InsertAtTop(&visual)?;
+            for (rect, icon) in icons {
+                self.draw_icon(&children, self.pixels(*rect), icon.as_ref())?;
+            }
+            if icons.is_empty() {
+                let frame = self.pixels(layout.icon);
+                if let Some(v) = self.label("\u{25a1}", frame, (frame.height / 2).max(1), true)? {
+                    children.InsertAtTop(&v)?;
+                }
             }
             if let Some(label) = layout.label {
                 let label = Rect {
@@ -928,6 +935,44 @@ impl TileDraw<'_> {
             }
         }
         Ok(node)
+    }
+
+    fn pixels(&self, rect: Rect) -> Rect {
+        Rect {
+            x: tiles::dip_to_px(rect.x, self.dpi),
+            y: tiles::dip_to_px(rect.y, self.dpi),
+            width: tiles::dip_to_px(rect.width, self.dpi).max(1),
+            height: tiles::dip_to_px(rect.height, self.dpi).max(1),
+        }
+    }
+
+    fn draw_icon(
+        &self,
+        children: &windows::UI::Composition::VisualCollection,
+        frame: Rect,
+        icon: Option<&Graphic>,
+    ) -> windows::core::Result<()> {
+        if let Some((surface, w, h)) = icon {
+            let original = (*w).max(*h);
+            let displayed = tiles::icon_draw_size(frame.width as u32, original);
+            let w = (u64::from(displayed) * u64::from(*w) / u64::from(original)).max(1) as i32;
+            let h = (u64::from(displayed) * u64::from(*h) / u64::from(original)).max(1) as i32;
+            let visual = self.image(
+                surface,
+                Rect {
+                    x: frame.x + (frame.width - w) / 2,
+                    y: frame.y + (frame.height - h) / 2,
+                    width: w,
+                    height: h,
+                },
+            )?;
+            children.InsertAtTop(&visual)?;
+        } else if let Some(visual) =
+            self.label("▣", frame, (frame.height * 2 / 3).clamp(12, 64), true)?
+        {
+            children.InsertAtTop(&visual)?;
+        }
+        Ok(())
     }
 
     fn sprite(&self, rect: Rect) -> windows::core::Result<windows::UI::Composition::SpriteVisual> {
@@ -1068,9 +1113,27 @@ impl Manager {
         };
         let work = work_area(mon);
         let dpi = mon.dpi.0;
-        let width = tiles::dip_to_px(210, dpi);
+        let mut actions = vec![
+            (OPEN, "Buka"),
+            (EDIT, "Edit ukuran dan posisi"),
+            (RENAME, "Ubah nama ubin"),
+        ];
+        if matches!(
+            self.on_tile(id).map(|(t, _)| &t.kind),
+            Some(TileKind::Folder(_))
+        ) {
+            actions.extend([
+                (GROUP, "Tambah ubin ke folder"),
+                (EXTRACT, "Keluarkan item ke desktop"),
+                (REMOVE_ITEM, "Hapus item dari folder"),
+            ]);
+        } else {
+            actions.push((GROUP, "Buat folder dari ubin lain"));
+        }
+        actions.push((REMOVE, "Hapus ubin"));
+        let width = tiles::dip_to_px(240, dpi);
         let row = tiles::dip_to_px(30, dpi);
-        let bounds = anchored(work, point.x, point.y, width, row * 4);
+        let bounds = anchored(work, point.x, point.y, width, row * actions.len() as i32);
         let Ok(window) = OwnedWindow::create(
             w!("ArchytTileMenu"),
             PCWSTR::null(),
@@ -1082,15 +1145,7 @@ impl Manager {
         ) else {
             return;
         };
-        for (line, (action, title)) in [
-            (OPEN, "Buka"),
-            (EDIT, "Edit ukuran dan posisi"),
-            (RENAME, "Ubah nama ubin"),
-            (REMOVE, "Hapus ubin"),
-        ]
-        .into_iter()
-        .enumerate()
-        {
+        for (line, (action, title)) in actions.into_iter().enumerate() {
             if !child(
                 window.hwnd(),
                 w!("BUTTON"),
@@ -1288,6 +1343,7 @@ impl Manager {
     }
 
     fn cancel_interaction(&mut self) {
+        self.panel = None;
         self.menu = None;
         if let Some(drag) = self.drag.take() {
             if let Some(tile) = self.tiles.iter_mut().find(|t| t.id() == drag.original.id()) {
@@ -1377,72 +1433,22 @@ fn perform(owner: HWND, command: usize, id: u64) {
     }
     match command {
         OPEN => {
-            let Some(mut app) = with_manager(|manager| {
-                manager
-                    .tiles
-                    .iter()
-                    .find(|t| t.id() == id)
-                    .and_then(|tile| {
-                        let TileKind::App(target) = &tile.kind else {
-                            return None;
-                        };
-                        Some(target.clone())
-                    })
+            let target = with_manager(|manager| {
+                let tile = manager.tiles.iter().find(|t| t.id() == id)?;
+                match &tile.kind {
+                    TileKind::App(app) => Some(app.clone()),
+                    TileKind::Folder(_) => {
+                        manager.open_panel(id);
+                        None
+                    }
+                }
             })
-            .flatten() else {
-                return;
-            };
-            if app.trust() == Trust::Unconfirmed {
-                let title = HSTRING::from(prefs::tr("Buka ubin ini?"));
-                let body = HSTRING::from(format!(
-                    "{}\n\n{}",
-                    prefs::tr("Target ini belum dikonfirmasi."),
-                    app.value()
-                ));
-                // SAFETY: Title and body are retained throughout the modal confirmation.
-                if unsafe {
-                    MessageBoxW(
-                        Some(owner),
-                        PCWSTR(body.as_ptr()),
-                        PCWSTR(title.as_ptr()),
-                        MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
-                    )
-                } != IDYES
-                    || crate::gamemode::is_active()
-                {
-                    return;
-                }
-                let confirmed =
-                    with_manager(|manager| {
-                        let mut next = manager.tiles.clone();
-                        let Some(target) = next.iter_mut().find(|t| t.id() == id).and_then(|t| {
-                            match &mut t.kind {
-                                TileKind::App(target) if *target == app => Some(target),
-                                _ => None,
-                            }
-                        }) else {
-                            return false;
-                        };
-                        target.confirm();
-                        if save(&next).is_err() {
-                            return false;
-                        }
-                        manager.tiles = next;
-                        manager.refresh();
-                        true
-                    })
-                    .unwrap_or(false);
-                if !confirmed {
-                    message(
-                        owner,
-                        prefs::tr("Berkas ubin tidak dapat dibaca atau disimpan."),
-                    );
-                    return;
-                }
+            .flatten();
+            if let Some(app) = target {
+                open_target(owner, id, None, app);
             }
-            app.confirm();
-            nacre_platform::launch::open_tile(&app);
         }
+        GROUP | REMOVE_ITEM | EXTRACT => folder::manage_items(owner, id, command),
         EDIT => {
             with_manager(|manager| manager.begin_edit(id));
         }
@@ -1483,17 +1489,11 @@ fn perform(owner: HWND, command: usize, id: u64) {
                 }
                 manager.tiles = next;
                 manager.icons.retain(|(path, _), _| {
-                    manager
-                        .tiles
-                        .iter()
-                        .any(|t| matches!(&t.kind, TileKind::App(app) if app.value() == path))
+                    manager.tiles.iter().any(|t| folder::uses_path(t, path))
                 });
-                manager.unavailable.retain(|(path, _)| {
-                    manager
-                        .tiles
-                        .iter()
-                        .any(|t| matches!(&t.kind, TileKind::App(app) if app.value() == path))
-                });
+                manager
+                    .unavailable
+                    .retain(|(path, _)| manager.tiles.iter().any(|t| folder::uses_path(t, path)));
                 manager.refresh();
                 true
             })
@@ -1507,6 +1507,58 @@ fn perform(owner: HWND, command: usize, id: u64) {
         }
         _ => {}
     }
+}
+
+fn open_target(owner: HWND, id: u64, index: Option<usize>, mut app: AppTarget) {
+    if crate::gamemode::is_active() {
+        return;
+    }
+    if app.trust() == Trust::Unconfirmed {
+        let title = HSTRING::from(prefs::tr("Buka ubin ini?"));
+        let body = HSTRING::from(format!(
+            "{}\n\n{}",
+            prefs::tr("Target ini belum dikonfirmasi."),
+            app.value()
+        ));
+        // SAFETY: Title and body are retained throughout the modal confirmation.
+        if unsafe {
+            MessageBoxW(
+                Some(owner),
+                PCWSTR(body.as_ptr()),
+                PCWSTR(title.as_ptr()),
+                MB_YESNO | MB_DEFBUTTON2 | MB_ICONWARNING,
+            )
+        } != IDYES
+            || crate::gamemode::is_active()
+        {
+            return;
+        }
+        let confirmed = with_manager(|manager| {
+            let mut next = manager.tiles.clone();
+            let Some(target) =
+                folder::target_mut(&mut next, id, index).filter(|target| **target == app)
+            else {
+                return false;
+            };
+            target.confirm();
+            if save(&next).is_err() {
+                return false;
+            }
+            manager.tiles = next;
+            manager.refresh();
+            true
+        })
+        .unwrap_or(false);
+        if !confirmed {
+            message(
+                owner,
+                prefs::tr("Berkas ubin tidak dapat dibaca atau disimpan."),
+            );
+            return;
+        }
+    }
+    app.confirm();
+    nacre_platform::launch::open_tile(&app);
 }
 
 unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
@@ -1667,7 +1719,13 @@ unsafe extern "system" fn notice_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPAR
         }
         WM_TILE_DISMISS => {
             with_manager(|manager| {
-                if manager.menu.as_ref().is_some_and(|p| p.cookie == wp.0)
+                if manager
+                    .panel
+                    .as_ref()
+                    .is_some_and(|p| p.popup.cookie == wp.0)
+                {
+                    manager.panel = None;
+                } else if manager.menu.as_ref().is_some_and(|p| p.cookie == wp.0)
                     || manager.editor.as_ref().is_some_and(|p| p.cookie == wp.0)
                 {
                     manager.cancel_interaction();

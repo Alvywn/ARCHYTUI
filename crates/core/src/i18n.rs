@@ -23,6 +23,14 @@ impl Lang {
 
 
 const EN: &[(&str, &str)] = &[
+    ("Keluarkan item ke desktop", "Move item to desktop"),
+    ("Folder baru", "New folder"),
+    ("Buat folder dari ubin lain", "Create folder from another tile"),
+    ("Tambah ubin ke folder", "Add tile to folder"),
+    ("Hapus item dari folder", "Remove item from folder"),
+    ("Folder kosong", "Empty folder"),
+    ("Tidak ada ubin aplikasi lain.", "There are no other application tiles."),
+    ("Batas 30 item tercapai.", "The 30 item limit has been reached."),
     ("Ubin desktop", "Desktop tiles"),
     ("Aktifkan Ubin desktop terlebih dahulu.", "Enable Desktop tiles first."),
     ("Tambah ubin", "Add tile"),

@@ -971,6 +971,121 @@ pub fn folder_panel_grid(tile: Size, items: usize, work: Size) -> Option<PanelGr
     })
 }
 
+/// Move one desktop application into a folder, preserving order and launch trust.
+pub fn group_tiles(
+    tiles: &mut Vec<Tile>,
+    destination: u64,
+    source: u64,
+    folder_name: &str,
+) -> bool {
+    if destination == source {
+        return false;
+    }
+    let Some(index) = tiles.iter().position(|t| t.id == source) else {
+        return false;
+    };
+    let TileKind::App(app) = &tiles[index].kind else {
+        return false;
+    };
+    let item = FolderItem {
+        name: tiles[index].name.clone(),
+        app: app.clone(),
+    };
+    let Some(tile) = tiles.iter_mut().find(|t| t.id == destination) else {
+        return false;
+    };
+    match &mut tile.kind {
+        TileKind::Folder(folder) => {
+            if !folder.push(item) {
+                return false;
+            }
+        }
+        TileKind::App(app) => {
+            let name = sanitize_name(folder_name);
+            if name.is_empty() {
+                return false;
+            }
+            let first = FolderItem {
+                name: tile.name.clone(),
+                app: app.clone(),
+            };
+            tile.kind = TileKind::Folder(Folder {
+                items: vec![first, item],
+            });
+            tile.name = name;
+        }
+    }
+    tiles.remove(index);
+    true
+}
+
+/// Anchor below the tile when possible, otherwise above it, inside the same work area.
+pub fn folder_panel_bounds(
+    anchor: MonitorRect,
+    work: MonitorRect,
+    size: Size,
+) -> Option<MonitorRect> {
+    if !work.is_valid() || !anchor.is_valid() || size.width <= 0 || size.height <= 0 {
+        return None;
+    }
+    let width = size.width.min(work.right.saturating_sub(work.left));
+    let height = size.height.min(work.bottom.saturating_sub(work.top));
+    let left = anchor.left.clamp(work.left, work.right - width);
+    let preferred = if anchor.bottom <= work.bottom - height {
+        anchor.bottom
+    } else {
+        anchor.top.saturating_sub(height)
+    };
+    let top = preferred.clamp(work.top, work.bottom - height);
+    Some(MonitorRect {
+        left,
+        top,
+        right: left + width,
+        bottom: top + height,
+    })
+}
+
+impl PanelGrid {
+    pub fn visible_cells(
+        self,
+        first_row: usize,
+        count: usize,
+    ) -> impl Iterator<Item = (usize, Rect)> {
+        let start = first_row.min(self.rows.saturating_sub(self.visible_rows)) * self.columns;
+        (start..count.min(start + self.visible_rows * self.columns)).map(move |index| {
+            let local = index - start;
+            (
+                index,
+                Rect {
+                    x: 12 + (local % self.columns) as i32 * self.cell.width,
+                    y: 12 + (local / self.columns) as i32 * self.cell.height,
+                    width: self.cell.width,
+                    height: self.cell.height,
+                },
+            )
+        })
+    }
+
+    pub fn navigate(
+        self,
+        selected: usize,
+        count: usize,
+        delta: isize,
+        first: usize,
+    ) -> (usize, usize) {
+        let index = selected
+            .saturating_add_signed(delta)
+            .min(count.saturating_sub(1));
+        let row = index / self.columns;
+        (
+            index,
+            first
+                .min(row)
+                .max((row + 1).saturating_sub(self.visible_rows)),
+        )
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1495,5 +1610,77 @@ mod tests {
             work
         )
         .is_none());
+    }
+    #[test]
+    fn grouping_is_ordered_and_failure_preserves_sources() {
+        let mut data = vec![tile(1), tile(2), tile(3)];
+        data[0].rename("First source");
+        data[1].rename("Destination");
+        let first = data[0].clone();
+        assert!(!group_tiles(&mut data, 1, 1, "Group"));
+        assert!(!group_tiles(&mut data, 1, 2, ""));
+        assert!(group_tiles(&mut data, 2, 1, "Group"));
+        let TileKind::Folder(folder) = &data[0].kind else {
+            panic!()
+        };
+        assert_eq!(folder.items()[0].name(), "Destination");
+        assert_eq!(folder.items()[1].name(), first.name());
+        assert_eq!(TileKind::App(folder.items()[1].app.clone()), first.kind);
+        assert!(!group_tiles(&mut data, 3, 2, "Nested"));
+        assert!(group_tiles(&mut data, 2, 3, ""));
+        assert_eq!(data.len(), 1);
+    }
+
+    #[test]
+    fn panel_navigation_reaches_last_partial_row_on_short_monitor() {
+        let grid = folder_panel_grid(
+            Size {
+                width: 96,
+                height: 96,
+            },
+            30,
+            Size {
+                width: 250,
+                height: 100,
+            },
+        )
+        .unwrap();
+        let (last, first) = grid.navigate(28, 30, grid.columns as isize, 0);
+        assert_eq!(last, 29);
+        assert!(grid.visible_cells(first, 30).any(|(i, _)| i == last));
+        assert_eq!(grid.navigate(last, 30, -100, first), (0, 0));
+    }
+    #[test]
+    fn panel_flips_and_clamps_on_negative_monitor() {
+        let anchor = MonitorRect {
+            left: -65,
+            top: -65,
+            right: -5,
+            bottom: -5,
+        };
+        let size = Size {
+            width: 180,
+            height: 120,
+        };
+        assert_eq!(
+            folder_panel_bounds(anchor, WORK, size),
+            Some(MonitorRect {
+                left: -180,
+                right: 0,
+                top: -185,
+                bottom: -65
+            })
+        );
+        assert_eq!(
+            folder_panel_bounds(
+                anchor,
+                WORK,
+                Size {
+                    width: i32::MAX,
+                    height: i32::MAX
+                }
+            ),
+            Some(WORK)
+        );
     }
 }

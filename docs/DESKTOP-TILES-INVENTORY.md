@@ -88,3 +88,33 @@ Di Settings → Widget desktop, aktifkan **Ubin desktop**, lalu pilih **Tambah u
 | `cargo test --workspace` | 332 lulus, 2 diabaikan, 0 gagal. Tes baru mencakup toggle opt-in dan penempatan awal tanpa tumpang tindih bila ruang tersedia. |
 | `cargo clippy --workspace --all-targets` | Lulus dengan jumlah peringatan per target sama dengan baseline. |
 | `cargo build --release` | Lulus. |
+
+## Langkah 4 — Folder dan panel grid
+
+Klik kanan ubin aplikasi, pilih **Buat folder dari ubin lain**, lalu pilih ubin kedua. Folder menggantikan ubin pertama pada posisi dan ukuran yang sama. Urutan awal mengikuti ubin yang diklik, lalu ubin yang dipilih. Gunakan **Ubah nama ubin** untuk mengganti nama folder.
+
+Menu folder menyediakan **Tambah ubin ke folder**, **Keluarkan item ke desktop**, dan **Hapus item dari folder**. Mengeluarkan item memerlukan satu slot desktop kosong. Menghapus item hanya menghapus entri ARCHYT. Folder tetap tersedia ketika item terakhir dikeluarkan. Batasnya 30 item per folder dan 60 ubin desktop. Perubahan anggota disimpan sebagai satu perubahan di `tiles.txt` versi 1. Status konfirmasi mengikuti aplikasi saat dipindah.
+
+Klik folder untuk membuka panel. Tombol panah memindahkan pilihan, Enter membuka aplikasi, dan Esc menutup panel. Klik di luar panel diteruskan ke kontrol yang diklik. Pada layar pendek, roda mouse atau panah menampilkan baris berikutnya. Panel mengikuti DPI dan area kerja monitor ubin. Pratinjau memakai hingga sembilan ikon. Saat folder dibuka, ARCHYT meminta ulang ikon anggotanya. Berkas lokal yang hilang mendapat ikon generik dan entrinya tetap bisa dihapus. Jika berkas dihapus selama panel terbuka, gambar yang sudah dimuat dapat bertahan sampai folder dibuka lagi.
+
+| File | Perubahan |
+|---|---|
+| `crates/app/src/desktop_tiles/folder.rs` | Menu pengelolaan anggota, panel, navigasi, dan peluncuran item |
+| `crates/app/src/desktop_tiles.rs` | Pratinjau, integrasi cache dan siklus hidup popup, konfirmasi target |
+| `crates/core/src/tiles.rs` | Pengelompokan, posisi panel, sel yang terlihat, navigasi, dan tes |
+| `crates/core/src/i18n.rs` | Teks menu dan status dalam bahasa Indonesia dan Inggris |
+| `crates/platform/src/input.rs` | Klik luar panel dan tes pergantian pemilik popup |
+| `docs/DESKTOP-TILES-INVENTORY.md` | Petunjuk dan hasil verifikasi Langkah 4 |
+
+### Verifikasi otomatis
+
+`cargo check --workspace` berhasil. `cargo test --workspace` menghasilkan 336 tes lulus dan 2 diabaikan. Tes baru mencakup pengelompokan, navigasi pada monitor pendek, posisi panel di tepi monitor berkoordinat negatif, serta pesan penutupan saat pemilik popup berganti cepat. Tes popup menggunakan jendela khusus pesan dengan identitas pemilik sintetis. `cargo clippy --workspace --all-targets` berhasil dengan jumlah peringatan per target yang sama seperti Langkah 3.
+
+Build release berhasil dengan `cargo build --release`.
+
+### Perlu uji manual pada Windows
+
+- Buka folder berisi 1, 4, 9, dan 30 item pada dua monitor dengan DPI berbeda. Periksa pratinjau, label, posisi di sudut layar, dan akses ke baris terakhir.
+- Berganti cepat antara folder, Start, tray, dan Quick Panel dengan klik dan pintasan. Periksa fokus keyboard, klik pertama di luar panel, dan penutupan popup berikutnya.
+- Hapus atau pindahkan berkas aplikasi, buka kembali folder, lalu hapus entrinya. Uji juga konfirmasi pertama untuk item yang belum dipercaya.
+- Keluar dan masuk Mode Game ketika panel terbuka, lalu periksa pemulihan ubin dan klik di luar popup.
