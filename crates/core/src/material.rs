@@ -1,6 +1,7 @@
 //! Bounded, data-only material descriptions. Numeric theme values use whole DIP
 //! and byte alpha. Glass delegates geometry and colours to the existing role.
 use std::collections::BTreeMap;
+pub mod pixel;
 
 macro_rules! tokens {
     ($name:ident { $($variant:ident => $key:literal),+ }) => {

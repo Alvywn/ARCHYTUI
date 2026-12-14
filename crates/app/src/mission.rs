@@ -231,7 +231,8 @@ impl Mc {
     }
 
     fn put_text(&mut self, text: &str, px: i32, weight: i32, x: f32, y: f32, maxw: f32, op: f32) -> Option<SpriteVisual> {
-        let key = format!("{px}|{weight}|{text}|{}", maxw as i32);
+        let face = nacre_platform::text::text_face();
+        let key = format!("{face}|{px}|{weight}|{text}|{}", maxw as i32);
         let hit = self.text_cache.get(&key).cloned();
         let (surf, w, h) = match hit {
             Some(v) => v,

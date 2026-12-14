@@ -414,7 +414,8 @@ impl Cc {
     }
 
     fn text_surf(&mut self, text: &str, px: i32, weight: i32, rgb: [u8; 3], maxw: i32) -> Option<(CompositionDrawingSurface, i32, i32)> {
-        let key = format!("t|{px}|{weight}|{rgb:?}|{maxw}|{text}");
+        let face = nacre_platform::text::text_face();
+        let key = format!("{face}|t|{px}|{weight}|{rgb:?}|{maxw}|{text}");
         if let Some(v) = self.cache.get(&key) {
             return Some(v.clone());
         }
@@ -528,10 +529,11 @@ impl Cc {
         go().ok()
     }
 
-    fn glass(&self, parent: &ContainerVisual, r: Rect, radius: f32) -> Option<GlassPanel> {
+    fn glass(&self, parent: &ContainerVisual, r: Rect, radius: f32, dpi: f32) -> Option<GlassPanel> {
         let look = prefs::look(prefs::Role::Dark);
         let base = GlassParams::dark((r.2, r.3), radius);
         let p = GlassPanel::detail(&self.comp, parent, prefs::apply(base, &look)).ok()?;
+        p.set_scale(dpi).ok()?;
         let _ = p.set_rect(r.0, r.1, r.2, r.3);
         let _ = p.set_radius(radius);
         Some(p)
@@ -632,7 +634,7 @@ impl Cc {
                 groups.push((mc.clone(), r));
             }
             let parent = mc.as_ref().unwrap_or(&content);
-            if let Some(g) = self.glass(parent, r, radius) {
+            if let Some(g) = self.glass(parent, r, radius, dpi) {
                 panels.push(g);
             }
             let mut m = self.draw_module(parent, p, r, dpi, radius);
@@ -662,7 +664,7 @@ impl Cc {
             groups.push((ec.clone(), edit_btn));
         }
         let eparent = ec.as_ref().unwrap_or(&content);
-        if let Some(g) = self.glass(eparent, edit_btn, btn_h / 2.0) {
+        if let Some(g) = self.glass(eparent, edit_btn, btn_h / 2.0, dpi) {
             panels.push(g);
         }
         let (lw, _) = measure(label, &Style { px: (13.0 * dpi) as i32, weight: 600 });
@@ -714,7 +716,7 @@ impl Cc {
         let cc = self.comp.CreateContainerVisual().ok()?;
         let _ = content.Children().and_then(|k| k.InsertAtTop(&cc));
         groups.push((cc.clone(), cr));
-        if let Some(g) = self.glass(&cc, cr, ch / 2.0) {
+        if let Some(g) = self.glass(&cc, cr, ch / 2.0, dpi) {
             panels.push(g);
         }
         let mut x = cr.0 + 12.0 * dpi;

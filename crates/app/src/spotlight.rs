@@ -1159,7 +1159,8 @@ impl Spot {
         if s.is_empty() {
             return 0.0;
         }
-        let key = format!("{px}|{weight}|{rgb:?}|{}|{s}", max_w as i32);
+        let face = nacre_platform::text::text_face();
+        let key = format!("{face}|{px}|{weight}|{rgb:?}|{}|{s}", max_w as i32);
         let hit = self.text_cache.get(&key).cloned();
         let (surf, w, h) = match hit {
             Some(v) => v,
@@ -1386,6 +1387,7 @@ impl Spot {
             prefs::apply(base, &prefs::look(prefs::Role::Dock)),
         )
         .ok()?;
+        p.set_scale(self.dpi).ok()?;
         let _ = p.set_rect(r.0, r.1, r.2, r.3);
         let _ = p.set_radius(r.2 / 2.0);
         Some(p)

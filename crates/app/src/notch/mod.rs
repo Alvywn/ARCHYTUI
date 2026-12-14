@@ -2206,6 +2206,7 @@ impl Notch {
         self.screen_top = screen_top;
         self.screen_rect = screen_rect;
         self.dpi = dpi;
+        let _ = self.body.panel.set_scale(dpi);
         self.win = win;
         unsafe {
             let _ = SetWindowPos(

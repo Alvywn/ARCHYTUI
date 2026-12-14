@@ -913,25 +913,27 @@ impl TileDraw<'_> {
         } else {
             [39, 44, 53]
         };
-        let bg = self.solid(
-            Rect {
-                x: 0,
-                y: 0,
-                width,
-                height,
-            },
-            if highlighted {
-                prefs::accent_c(255)
-            } else {
-                Color {
-                    A: 238,
-                    R: r,
-                    G: g,
-                    B: b,
-                }
-            },
-        )?;
-        children.InsertAtTop(&bg)?;
+        if !pixel_frame_active() {
+            let bg = self.solid(
+                Rect {
+                    x: 0,
+                    y: 0,
+                    width,
+                    height,
+                },
+                if highlighted {
+                    prefs::accent_c(255)
+                } else {
+                    Color {
+                        A: 238,
+                        R: r,
+                        G: g,
+                        B: b,
+                    }
+                },
+            )?;
+            children.InsertAtTop(&bg)?;
+        }
         self.material_frame(&children, Rect{x:0,y:0,width,height}, highlighted)?;
         if let Some(layout) = tiles::icon_layout(Size {
             width: self.dip.width,
@@ -1052,6 +1054,15 @@ impl TileDraw<'_> {
     ) -> windows::core::Result<()> {
         let Some(a) = nacre_ui::material::appearance() else { return Ok(()) };
         let colors = a.colors(true);
+        let fill = if selected { a.accent.map(|v| v / 3) } else { colors.fill };
+        let outline = nacre_core::material::enforce_contrast(fill, 255, [255; 3], colors.icon, colors.outline).outline;
+        if pixel_frame_active() {
+            let frame=nacre_core::material::pixel::Frame::new(self.dpi as f32/96.,a.material.stroke,false,fill,outline,[0;3]);
+            let visual=self.sprite(rect)?;
+            visual.SetIsPixelSnappingEnabled(true)?;
+            visual.SetBrush(&nacre_ui::pixel::brush(self.comp,frame)?)?;
+            return children.InsertAtTop(&visual);
+        }
         let color = |[r, g, b]: [u8; 3]| Color { A: 255, R: r, G: g, B: b };
         let stroke = f32::from(a.material.stroke) * self.dpi as f32 / 96.;
         let size = Vector2 { X: rect.width as f32, Y: rect.height as f32 };
@@ -1061,8 +1072,6 @@ impl TileDraw<'_> {
         let radius = (f32::from(a.material.radius) * self.dpi as f32 / 96.).min(size.X.min(size.Y) / 2.);
         geo.SetCornerRadius(Vector2 { X: radius, Y: radius })?;
         let shape = self.comp.CreateSpriteShapeWithGeometry(&geo)?;
-        let fill = if selected { a.accent.map(|v| v / 3) } else { colors.fill };
-        let outline = nacre_core::material::enforce_contrast(fill, 255, [255; 3], colors.icon, colors.outline).outline;
         shape.SetFillBrush(&self.comp.CreateColorBrushWithColor(color(fill))?)?;
         shape.SetStrokeThickness(stroke)?;
         shape.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(color(outline))?)?;
@@ -1127,6 +1136,10 @@ impl TileDraw<'_> {
         )
         .map(Some)
     }
+}
+
+fn pixel_frame_active() -> bool {
+    nacre_ui::material::appearance().is_some_and(|a|a.material.style==nacre_core::material::Style::Pixel && !a.solid)
 }
 
 fn grip(dpi: u32) -> i32 {

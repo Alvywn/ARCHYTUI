@@ -96,6 +96,7 @@ pub struct PanelState {
     spec: SpriteVisual,
     highlight_brush: CompositionLinearGradientBrush,
     has_grain: Cell<bool>,
+    has_pixel: Cell<bool>,
     rim: ShapeVisual,
     clip_geo: CompositionRoundedRectangleGeometry,
     rim_geo: CompositionRoundedRectangleGeometry,
@@ -188,6 +189,7 @@ impl GlassPanel {
             spec,
             highlight_brush: sg,
             has_grain: Cell::new(false),
+            has_pixel: Cell::new(false),
             rim,
             clip_geo,
             rim_geo,
@@ -292,6 +294,7 @@ impl PanelState {
         Ok(())
     }
     fn radius(&self, requested: f32) -> f32 {
+        if self.pixel().is_some() {return 0.}
         if requested <= 0. {
             return requested;
         }
@@ -305,7 +308,8 @@ impl PanelState {
     pub fn set_tier(&self, tier: Tier) -> Result<()> {
         self.requested.set(tier);
         let tier = self.effective_tier(tier);
-        if tier == self.tier.get() && self.glass.Brush().is_ok() {
+        let pixel_visible=self.pixel().is_some_and(|a|!a.solid && !crate::material::solid_only() && !self.hidden.get());
+        if self.has_pixel.get()==pixel_visible && tier == self.tier.get() && self.glass.Brush().is_ok() {
             return Ok(());
         }
         self.apply_tier(tier)
@@ -381,8 +385,11 @@ impl PanelState {
         Ok(())
     }
 
+    fn pixel(&self)->Option<crate::material::Appearance>{
+        self.appearance.get().filter(|a|a.material.style==nacre_core::material::Style::Pixel)
+    }
     fn effective_tier(&self, requested: Tier) -> Tier {
-        if crate::material::solid_only() || self.appearance.get().is_some_and(|a| a.solid || self.hidden.get()) {
+        if self.pixel().is_some() || crate::material::solid_only() || self.appearance.get().is_some_and(|a| a.solid || self.hidden.get()) {
             Tier::Solid
         } else {
             requested
@@ -390,6 +397,27 @@ impl PanelState {
     }
     fn apply_tier(&self, tier: Tier) -> Result<()> {
         let p = self.p.get();
+        if let Some(a)=self.pixel().filter(|a| !a.solid && !crate::material::solid_only() && !self.hidden.get()) {
+            let rgb=|c:Color| [c.R,c.G,c.B];
+            let frame=nacre_core::material::pixel::Frame::new(self.scale.get(),a.material.stroke,!self.detail && a.material.layers.iter().any(Option::is_some),
+                rgb(p.solid),rgb(p.rim),[18,18,24]);
+            let brush=crate::pixel::brush(&self.comp,frame)?;
+            self.glass.SetBrush(&brush)?;
+            self.glass.SetIsPixelSnappingEnabled(true)?;
+            self.glass.SetShadow(None)?;
+            self.tint.SetOpacity(0.)?;
+            self.spec.SetOpacity(0.)?;
+            self.rim.SetOpacity(0.)?;
+            if self.has_grain.replace(false) {self.spec.SetBrush(&self.highlight_brush)?;}
+            if let Some(heading)=self.heading.borrow().as_ref() {heading.SetShadow(None)?;}
+            self.has_pixel.set(true);
+            self.tier.set(Tier::Solid);
+            return Ok(());
+        }
+        if self.has_pixel.replace(false) {
+            self.glass.SetIsPixelSnappingEnabled(false)?;
+            self.rim.SetOpacity(1.)?;
+        }
         let effect = match tier {
             Tier::Full => Some(backdrop_blur_brush(&self.comp, p.blur_sigma, p.saturation)),
             Tier::Light => Some(backdrop_blur_brush(&self.comp, p.blur_sigma * 0.4, p.saturation * 0.8)),
@@ -502,7 +530,9 @@ impl PanelState {
     ) -> Result<()> {
         use windows::UI::Composition::CompositionObject;
         use windows_core::HSTRING;
-        let (x, w) = (make(x_expr)?, make(w_expr)?);
+        let (x, w) = if self.pixel().is_some() {
+            (make(&format!("Round({x_expr})"))?, make(&format!("Round({w_expr})"))?)
+        } else { (make(x_expr)?, make(w_expr)?) };
         let rim_w = make(&format!("({w_expr}) - 1"))?;
         let fringe_w = make(&format!("({w_expr}) - {}", 2.0 * FRINGE_INSET))?;
         for v in [&self.glass, &self.tint, &self.spec] {
@@ -545,6 +575,7 @@ impl PanelState {
     }
 
     pub fn set_rect(&self, x: f32, y: f32, w: f32, h: f32) -> Result<()> {
+        let (x,y,w,h)=if self.pixel().is_some() {(x.round(),y.round(),((x+w).round()-x.round()).max(0.),((y+h).round()-y.round()).max(0.))} else {(x,y,w,h)};
         let size = Vector2 { X: w, Y: h };
         let at = Vector3 { X: x, Y: y, Z: 0.0 };
         for v in [&self.glass, &self.tint, &self.spec] {

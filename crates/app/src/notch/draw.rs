@@ -95,7 +95,8 @@ impl Painter {
         let st = Style { px, weight };
         let (tw, th) = text::measure(s, &st);
         let w = (tw + 2).min(max_w as i32).max(1);
-        let key = format!("t|{px}|{weight}|{rgb:?}|{w}|{s}");
+        let face = nacre_platform::text::text_face();
+        let key = format!("{face}|t|{px}|{weight}|{rgb:?}|{w}|{s}");
         let hit = self.cache.get(&key).cloned();
         let (surf, w, h) = match hit {
             Some(v) => v,
@@ -126,7 +127,8 @@ impl Painter {
         let px = (size * self.dpi).round() as i32;
         let st = Style { px, weight };
         let (tw, th) = text::measure(s, &st);
-        let key = format!("tb|{px}|{weight}|{rgb:?}|{r}|{s}");
+        let face = nacre_platform::text::text_face();
+        let key = format!("{face}|tb|{px}|{weight}|{rgb:?}|{r}|{s}");
         let hit = self.cache.get(&key).cloned();
         let (surf, w, h) = match hit {
             Some(v) => v,

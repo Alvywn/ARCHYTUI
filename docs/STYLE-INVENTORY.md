@@ -82,7 +82,7 @@ CPU adalah selisih waktu prosesor dibagi waktu nyata dan jumlah prosesor logis. 
 
 ## Gaya yang tersedia sampai Langkah 5
 
-Untuk mencoba satu gaya, ubah nilai `material_style` di `settings.cfg`, lalu mulai ulang ARCHYT. Pilih `frosted_pastel`, `acrylic_thick`, `glow`, atau `glass`. Palet aksen tetap dapat dipilih terpisah. Tema lama memilih Kaca secara otomatis. Pilihan visual di Settings dan gaya Pixel dijadwalkan pada langkah berikutnya.
+Untuk mencoba satu gaya, ubah nilai `material_style` di `settings.cfg`, lalu mulai ulang ARCHYT. Pilih `frosted_pastel`, `acrylic_thick`, `glow`, `pixel`, atau `glass`. Palet aksen tetap dapat dipilih terpisah. Tema lama memilih Kaca secara otomatis. Pilihan visual di Settings dijadwalkan pada Langkah 7.
 
 | Langkah | Hasil | Tes workspace (lulus / diabaikan) |
 | --- | --- | --- |
@@ -115,3 +115,15 @@ DWM mencapai rata-rata tertinggi pada Quick Panel dengan Glow dalam pengambilan 
 - Pindahkan panel antara dua monitor dengan DPI berbeda. Periksa tepi ubin, seleksi folder, serta judul Glow pada tata letak padat dan renggang.
 - Aktifkan High Contrast atau matikan transparansi. Periksa Solid aman, kemudian pulihkan setelan Windows dan periksa gaya tersimpan. Ulangi dengan Mode Game masuk/keluar ketika panel terbuka dan ketika tersembunyi.
 - Bandingkan tangkapan layar Kaca dengan build sebelum migrasi. Pantau memori/handle saat mengganti gaya 50 kali. Dialog sistem dan kontrol Win32 tetap digambar Windows; bayangan luar dan telinga Visor memiliki jalur gambar tersendiri.
+
+## Langkah 6 - Pixel (8-bit)
+
+Pilih `material_style=pixel` di `settings.cfg` lalu mulai ulang ARCHYT. Bingkai memakai isi opak, dua undakan di setiap sudut, garis 3 DIP secara bawaan (rentang 2-4 DIP), dan bayangan keras. Setiap ukuran dibulatkan satu kali ke piksel fisik. Pada skala 125% dan 150%, garis bawaan menjadi 4 dan 5 piksel. Ubin dan isi folder memakai bingkai tanpa bayangan. Kaca tetap menjadi pilihan bawaan.
+
+Font monospace dipilih dari Consolas, Cascadia Mono dan Courier New yang terpasang, dengan Segoe UI sebagai cadangan terakhir. Font piksel khusus hanya boleh ditambahkan nanti bila berlisensi OFL dan salinan lisensinya disertakan. Gaya ini membentuk sudut saat runtime, tanpa berkas font atau gambar tambahan.
+
+Untuk uji visual, buka Start, Quick Panel, Rail, Visor, Deck dan folder ubin, pindahkan ke monitor pada 125% dan 150%, lalu periksa tepi saat jendela diam dan ketika ukuran berubah. Periksa label serta ikon simbol setelah kembali ke Kaca. Dialog Windows dan bagian Visor yang digambar khusus tetap memerlukan pemeriksaan tersendiri.
+
+Verifikasi otomatis Langkah 6: `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets` dan `cargo build --release` berhasil. Ada 359 tes lulus dan 4 diabaikan pada suite standar. Dua tes Composition dijalankan terpisah dan lulus. Tes memeriksa brush nine-grid, ukuran inset fisik dan posisi sprite setelah pergantian gaya. Pemeriksaan biner dengan kriteria privasi skrip installer juga lulus untuk ARCHYT dan guard.
+
+Pengukuran idle Pixel memakai build release, profil sementara, 60 folder kosong, tanpa popup terbuka, Deck, Visor atau HUD. Region host berisi 60 persegi saat pengukuran dimulai dan berakhir. Dari 60 sampel counter berinterval satu detik, CPU ARCHYT ternormalisasi adalah 0,026%, GPU ARCHYT 0,003%, dan GPU DWM 0,052%. GPU dihitung sebagai rata-rata engine tersibuk per PID per sampel. Angka ini khusus skenario desktop idle tersebut.

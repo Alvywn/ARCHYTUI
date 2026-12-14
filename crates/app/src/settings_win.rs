@@ -415,7 +415,8 @@ impl Win {
         weight: i32,
         rgb: [u8; 3],
     ) -> Option<(CompositionDrawingSurface, i32, i32)> {
-        let key = format!("{px}|{weight}|{rgb:?}|{s}");
+        let face = nacre_platform::text::text_face();
+        let key = format!("{face}|{px}|{weight}|{rgb:?}|{s}");
         if let Some(v) = self.cache.get(&key) {
             return Some(v.clone());
         }

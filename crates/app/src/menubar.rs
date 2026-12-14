@@ -1148,7 +1148,8 @@ impl Bar {
     fn draw_text(&mut self, text: &str, weight: i32, x: f32, w: f32, op: f32) {
         let px = (13.0 * self.dpi).round() as i32;
         let rgb = self.fg();
-        let key = format!("t|{px}|{weight}|{rgb:?}|{text}");
+        let face = nacre_platform::text::text_face();
+        let key = format!("{face}|t|{px}|{weight}|{rgb:?}|{text}");
         let hit = self.cache.get(&key).cloned();
         let (surf, tw, th) = match hit {
             Some(v) => v,
@@ -1333,7 +1334,8 @@ impl Bar {
         op: f32,
     ) {
         let px = (size * self.dpi).round() as i32;
-        let key = format!("st|{px}|{weight}|{rgb:?}|{text}");
+        let face = nacre_platform::text::text_face();
+        let key = format!("{face}|st|{px}|{weight}|{rgb:?}|{text}");
         let (surf, tw, th) = match self.cache.get(&key).cloned() {
             Some(v) => v,
             None => {

@@ -290,15 +290,17 @@ impl Manager {
             let children = panel.surface.root.Children()?;
             children.RemoveAll()?;
             let back = draw.pixels(draw.dip);
-            children.InsertAtTop(&draw.solid(
-                back,
-                Color {
-                    A: 255,
-                    R: 31,
-                    G: 35,
-                    B: 43,
-                },
-            )?)?;
+            if !pixel_frame_active() {
+                children.InsertAtTop(&draw.solid(
+                    back,
+                    Color {
+                        A: 255,
+                        R: 31,
+                        G: 35,
+                        B: 43,
+                    },
+                )?)?;
+            }
             draw.material_frame(&children,back,false)?;
             panel.hits.clear();
             if f.items().is_empty() {
@@ -314,7 +316,7 @@ impl Manager {
             for (index, cell) in grid.visible_cells(panel.first_row, f.items().len()) {
                 let item = &f.items()[index];
                 let px = draw.pixels(cell);
-                if index == panel.selected {
+                if index == panel.selected && !pixel_frame_active() {
                     children.InsertAtTop(&draw.solid(px, prefs::accent_c(150))?)?;
                 }
                 draw.material_frame(&children,px,index==panel.selected)?;

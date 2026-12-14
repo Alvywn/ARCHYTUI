@@ -24,7 +24,7 @@ pub fn refresh_material(suspended: bool) {
     let material = get().material;
     let solid = suspended || sys::high_contrast() || !sys::conditions().transparency;
     let appearance = if !SAFE.load(std::sync::atomic::Ordering::Relaxed)
-        && matches!(material.style, Style::FrostedPastel | Style::AcrylicThick | Style::Glow)
+        && matches!(material.style, Style::FrostedPastel | Style::AcrylicThick | Style::Glow | Style::Pixel)
     {
         Some(nacre_ui::material::Appearance {
             material,
@@ -34,6 +34,7 @@ pub fn refresh_material(suspended: bool) {
     } else {
         None
     };
+    nacre_platform::text::set_pixel_font(appearance.filter(|a| a.material.style==Style::Pixel && !a.solid).map(|a|a.material.font));
     let previous = nacre_ui::material::appearance();
     nacre_ui::material::configure(appearance, solid);
     if !suspended && previous != appearance {

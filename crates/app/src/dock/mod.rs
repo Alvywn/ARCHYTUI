@@ -740,6 +740,7 @@ impl Dock {
         self.work_area = work_area;
         self.monitor_device = monitor.map(|m| m.device_name).unwrap_or_default();
         self.dpi = dpi;
+        let _ = self.panel.set_scale(dpi);
         self.m = metrics_from_prefs(dpi);
         self.pad_side = 10.0 * dpi;
         self.compute_geometry();

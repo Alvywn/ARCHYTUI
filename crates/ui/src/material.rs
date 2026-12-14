@@ -37,6 +37,9 @@ pub fn configure(appearance: Option<Appearance>, solid_only: bool) {
     let tier_changed = SOLID_ONLY.replace(solid_only) != solid_only;
     if APPEARANCE.replace(appearance) != appearance || tier_changed {
         GlassPanel::refresh_all();
+        if !appearance.is_some_and(|a| a.material.style == Style::Pixel && !a.solid) {
+            crate::pixel::clear();
+        }
         if !appearance.is_some_and(|a| {
             a.material.style == Style::AcrylicThick && a.material.noise && !a.solid
         }) {
@@ -71,16 +74,16 @@ pub fn create_panel(
     if !material.validate() {
         return Err(Error::from_hresult(E_INVALIDARG));
     }
-    if material.style == Style::Pixel {
-        return Err(Error::from_hresult(E_NOTIMPL));
-    }
     GlassPanel::build(comp, parent, legacy, false, Some(*material))
 }
 
 impl Appearance {
     pub fn colors(self, dark: bool) -> nacre_core::material::ContrastColors {
         let tone = self.material.fill.rgb(self.accent);
-        let fill = if self.material.style == Style::Glow {
+        let fill = if self.material.style == Style::Pixel {
+            let base = if dark { 20 } else { 242 };
+            tone.map(|v| ((u16::from(v) + 2 * base) / 3) as u8)
+        } else if self.material.style == Style::Glow {
             tone.map(|v| v.min(40))
         } else if self.material.style == Style::AcrylicThick {
             let base = if dark { 18 } else { 240 };
@@ -95,7 +98,7 @@ impl Appearance {
         };
         nacre_core::material::enforce_contrast(
             fill,
-            if self.solid {
+            if self.solid || self.material.style == Style::Pixel {
                 255
             } else {
                 self.material.opacity
@@ -142,10 +145,16 @@ pub fn glass_panel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use windows_core::Interface;
 
     #[test]
     fn rendered_presets_meet_contrast_for_all_accents() {
-        for style in [Style::FrostedPastel, Style::AcrylicThick, Style::Glow] {
+        for style in [
+            Style::FrostedPastel,
+            Style::AcrylicThick,
+            Style::Glow,
+            Style::Pixel,
+        ] {
             for accent in nacre_core::settings::ACCENTS {
                 for dark in [true, false] {
                     for solid in [true, false] {
@@ -184,19 +193,52 @@ mod tests {
         )
         .unwrap();
         for i in 0..50 {
-            let style = [Style::FrostedPastel, Style::AcrylicThick, Style::Glow][i % 3];
+            let style = [
+                Style::FrostedPastel,
+                Style::AcrylicThick,
+                Style::Glow,
+                Style::Pixel,
+            ][i % 4];
+            let visible_tier = if style == Style::Pixel {
+                Tier::Solid
+            } else {
+                Tier::Light
+            };
             let a = Appearance {
                 material: style.preset(),
                 accent: [40, 160, 200],
                 solid: false,
             };
             configure(Some(a), false);
+            if style == Style::Pixel {
+                for scale in [1.25, 1.5] {
+                    p.set_scale(scale).unwrap();
+                    p.set_rect(0.25, 1.75, 99.5, 50.25).unwrap();
+                    let visual: windows::UI::Composition::SpriteVisual = root
+                        .Children()
+                        .unwrap()
+                        .First()
+                        .unwrap()
+                        .Current()
+                        .unwrap()
+                        .cast()
+                        .unwrap();
+                    let brush: windows::UI::Composition::CompositionNineGridBrush =
+                        visual.Brush().unwrap().cast().unwrap();
+                    let expected = nacre_core::material::pixel::Frame::new(
+                        scale, 3, true, [0; 3], [0; 3], [0; 3],
+                    );
+                    assert_eq!(brush.LeftInset().unwrap(), expected.inset() as f32);
+                    assert!(visual.IsPixelSnappingEnabled().unwrap());
+                    assert_eq!(visual.Offset().unwrap().Y, 2.);
+                }
+            }
             p.set_tier(Tier::Light).unwrap();
-            assert_eq!(p.tier(), Tier::Light);
+            assert_eq!(p.tier(), visible_tier);
             GlassPanel::window_visible(&root, false);
             assert_eq!(p.tier(), Tier::Solid);
             GlassPanel::window_visible(&root, true);
-            assert_eq!(p.tier(), Tier::Light);
+            assert_eq!(p.tier(), visible_tier);
             configure(Some(Appearance { solid: true, ..a }), true);
             assert_eq!(p.tier(), Tier::Solid);
             configure(None, true);
