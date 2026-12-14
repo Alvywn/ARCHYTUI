@@ -467,6 +467,7 @@ impl Dock {
                     crate::prefs::Role::Dock,
                 ),
             )?;
+            panel.set_scale(dpi)?;
             let tier = opts.glass.unwrap_or_else(|| auto_tier(&sys::conditions()));
             panel.set_tier(tier)?;
             let content = host.compositor.CreateContainerVisual()?;

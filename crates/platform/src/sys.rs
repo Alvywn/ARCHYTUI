@@ -32,6 +32,15 @@ pub fn conditions() -> Conditions {
     Conditions { transparency, battery_saver, remote_session }
 }
 
+pub fn high_contrast() -> bool {
+    use windows::Win32::UI::Accessibility::{HIGHCONTRASTW,HCF_HIGHCONTRASTON};
+    use windows::Win32::UI::WindowsAndMessaging::{SystemParametersInfoW,SPI_GETHIGHCONTRAST};
+    let size = std::mem::size_of::<HIGHCONTRASTW>() as u32;
+    let mut info = HIGHCONTRASTW { cbSize:size, ..Default::default() };
+    // SAFETY: info is writable for exactly cbSize bytes throughout the synchronous query.
+    unsafe { SystemParametersInfoW(SPI_GETHIGHCONTRAST,size,Some((&raw mut info).cast()),Default::default()).is_err() || info.dwFlags.contains(HCF_HIGHCONTRASTON) }
+}
+
 pub fn battery() -> Option<(u8, bool)> {
     let mut ps = SYSTEM_POWER_STATUS::default();
     unsafe { GetSystemPowerStatus(&mut ps).ok()? };

@@ -54,6 +54,8 @@ impl Popup {
             )?;
             let surface = attach(comp, hwnd, (10.0, 10.0))?;
             let panel = nacre_ui::material::glass_panel(comp, &surface.root, glass)?;
+            // SAFETY: hwnd is the newly created, live popup window.
+            panel.set_scale(windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as f32 / 96.)?;
             let content = comp.CreateContainerVisual()?;
             surface.root.Children()?.InsertAtTop(&content)?;
             Ok(Popup { hwnd, surface, panel, content, rect: (0, 0, 10, 10) })
@@ -64,6 +66,11 @@ impl Popup {
         self.rect = (x, y, w, h);
         unsafe {
             let _ = SetWindowPos(self.hwnd, None, x, y, w, h, SWP_NOACTIVATE | SWP_NOZORDER);
+        }
+        if nacre_ui::material::appearance().is_some() {
+            // SAFETY: the popup owns its HWND throughout layout.
+            let dpi=unsafe {windows::Win32::UI::HiDpi::GetDpiForWindow(self.hwnd)};
+            self.panel.set_scale(dpi.max(96) as f32/96.)?;
         }
         self.surface.root.SetSize(Vector2 { X: w as f32, Y: h as f32 })?;
         self.panel.set_rect(0.0, 0.0, w as f32, h as f32)

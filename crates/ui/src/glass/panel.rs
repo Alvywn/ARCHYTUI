@@ -62,7 +62,21 @@ impl GlassParams {
     }
 }
 
-pub struct GlassPanel {
+pub struct GlassPanel(std::rc::Rc<PanelState>);
+impl std::ops::Deref for GlassPanel {
+    type Target = PanelState;
+    fn deref(&self) -> &PanelState { &self.0 }
+}
+
+thread_local! {
+    static PANELS: std::cell::RefCell<Vec<std::rc::Weak<PanelState>>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+pub struct PanelState {
+    legacy: Cell<GlassParams>,
+    requested: Cell<Tier>,
+    scale: Cell<f32>,
+    appearance: Cell<Option<crate::material::Appearance>>,
     comp: Compositor,
     p: Cell<GlassParams>,
     tier: Cell<Tier>,
@@ -83,6 +97,9 @@ pub struct GlassPanel {
 
 impl GlassPanel {
     pub fn new(comp: &Compositor, parent: &ContainerVisual, p: GlassParams) -> Result<GlassPanel> {
+        let legacy = p;
+        let appearance = crate::material::appearance();
+        let p = appearance.map_or(p, |a| a.inputs(p));
         let clip_geo = comp.CreateRoundedRectangleGeometry()?;
         clip_geo.SetCornerRadius(Vector2 { X: p.radius, Y: p.radius })?;
         let clip = comp.CreateGeometricClip()?;
@@ -133,7 +150,9 @@ impl GlassPanel {
         kids.InsertAtTop(&spec)?;
         kids.InsertAtTop(&rim)?;
 
-        let panel = GlassPanel {
+        let panel = GlassPanel(std::rc::Rc::new(PanelState {
+            legacy: Cell::new(legacy), requested: Cell::new(Tier::Full), scale: Cell::new(1.),
+            appearance: Cell::new(appearance),
             comp: comp.clone(),
             p: Cell::new(p),
             tier: Cell::new(Tier::Solid),
@@ -150,11 +169,41 @@ impl GlassPanel {
             rim,
             clip_geo,
             rim_geo,
-        };
+        }));
         panel.paint_rim(p.size.0, p.size.1)?;
         panel.set_tier(Tier::Full)?;
         panel.set_rect(0.0, 0.0, p.size.0, p.size.1)?;
+        if appearance.is_some() {
+            panel.set_radius(legacy.radius)?;
+        }
+        PANELS.with_borrow_mut(|list| {
+            list.retain(|entry| entry.strong_count() > 0);
+            list.push(std::rc::Rc::downgrade(&panel.0));
+        });
         Ok(panel)
+    }
+    pub(crate) fn refresh_all() {
+        PANELS.with_borrow_mut(|list| list.retain(|entry| {
+            let Some(p) = entry.upgrade() else { return false };
+            p.appearance.set(crate::material::appearance());
+            let legacy = p.legacy.get();
+            let _ = p.set_params(legacy).and_then(|_| p.set_radius(legacy.radius));
+            true
+        }));
+    }
+}
+impl PanelState {
+    pub fn set_scale(&self, scale:f32) -> Result<()> {
+        if self.scale.replace(scale)==scale { return Ok(()) }
+        if self.appearance.get().is_some() {
+            self.set_params(self.legacy.get())?;
+            self.set_radius(self.legacy.get().radius)?;
+        }
+        Ok(())
+    }
+    fn radius(&self, requested:f32) -> f32 {
+        if requested<=0. {return requested}
+        self.appearance.get().map_or(requested, |a| f32::from(a.material.radius)*self.scale.get())
     }
 
     pub fn tier(&self) -> Tier {
@@ -162,6 +211,8 @@ impl GlassPanel {
     }
 
     pub fn set_tier(&self, tier: Tier) -> Result<()> {
+        self.requested.set(tier);
+        let tier = self.effective_tier(tier);
         if tier == self.tier.get() && self.glass.Brush().is_ok() {
             return Ok(());
         }
@@ -169,6 +220,10 @@ impl GlassPanel {
     }
 
     pub fn set_params(&self, p: GlassParams) -> Result<()> {
+        let mut legacy = p;
+        legacy.radius = self.legacy.get().radius;
+        self.legacy.set(legacy);
+        let p = self.appearance.get().map_or(p, |a| a.inputs(p));
         let mut cur = self.p.get();
         cur.blur_sigma = p.blur_sigma;
         cur.saturation = p.saturation;
@@ -181,7 +236,7 @@ impl GlassPanel {
         self.tint_brush.SetColor(p.tint)?;
         let (w, h) = self.rim_wh.get();
         self.paint_rim(w, h)?;
-        self.apply_tier(self.tier.get())
+        self.apply_tier(self.effective_tier(self.requested.get()))
     }
 
     fn paint_rim(&self, w: f32, h: f32) -> Result<()> {
@@ -210,6 +265,12 @@ impl GlassPanel {
             stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(1.0, with(RIM_BOTTOM))?)?;
             self.rim_shape.SetStrokeThickness(1.5)?;
         }
+        if let Some(a)=self.appearance.get() {
+            stops.Clear()?;
+            stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(0.,p.rim)?)?;
+            stops.Append(&self.comp.CreateColorGradientStopWithOffsetAndColor(1.,p.rim)?)?;
+            self.rim_shape.SetStrokeThickness(f32::from(a.material.stroke)*self.scale.get())?;
+        }
         Ok(())
     }
 
@@ -228,6 +289,9 @@ impl GlassPanel {
         Ok(())
     }
 
+    fn effective_tier(&self, requested: Tier) -> Tier {
+        if self.appearance.get().is_some_and(|a| a.solid) {Tier::Solid} else {requested}
+    }
     fn apply_tier(&self, tier: Tier) -> Result<()> {
         let p = self.p.get();
         let effect = match tier {
@@ -242,6 +306,19 @@ impl GlassPanel {
         self.glass.SetBrush(&brush)?;
         self.tint.SetOpacity(if tier == Tier::Solid { 0.0 } else { 1.0 })?;
         self.spec.SetOpacity(p.highlight * if tier == Tier::Solid { 0.5 } else { 1.0 })?;
+        if let Some(a) = self.appearance.get() {
+            self.rim_shape.SetStrokeThickness(f32::from(a.material.stroke)*self.scale.get())?;
+            if let Some(layer) = a.material.layers.iter().flatten().next().filter(|_| tier != Tier::Solid) {
+                let shadow = self.comp.CreateDropShadow()?;
+                let [r,g,b] = layer.color.rgb(a.accent);
+                shadow.SetColor(Color {A:255,R:r,G:g,B:b})?;
+                shadow.SetOpacity(f32::from(layer.opacity)/255.)?;
+                shadow.SetBlurRadius(f32::from(layer.blur)*self.scale.get())?;
+                shadow.SetOffset(Vector3 {X:f32::from(layer.x)*self.scale.get(),Y:f32::from(layer.y)*self.scale.get(),Z:0.})?;
+                shadow.SetSourcePolicy(windows::UI::Composition::CompositionDropShadowSourcePolicy::InheritFromVisualContent)?;
+                self.glass.SetShadow(&shadow)?;
+            } else { self.glass.SetShadow(None)?; }
+        } else if self.glass.Shadow().is_ok() { self.glass.SetShadow(None)?; }
         self.tier.set(tier);
         Ok(())
     }
@@ -250,6 +327,8 @@ impl GlassPanel {
         use windows::Foundation::{PropertyValue, TimeSpan};
         use windows::UI::Composition::CompositionObject;
         use windows_core::HSTRING;
+        self.legacy.set(GlassParams{radius,..self.legacy.get()});
+        let radius=self.radius(radius);
         let comp = &self.comp;
         let go = |obj: &CompositionObject, prop: &str, v: f32| -> Result<()> {
             let a = comp.CreateSpringScalarAnimation()?;
@@ -326,6 +405,8 @@ impl GlassPanel {
     }
 
     pub fn set_radius(&self, r: f32) -> Result<()> {
+        self.legacy.set(GlassParams{radius:r,..self.legacy.get()});
+        let r=self.radius(r);
         self.clip_geo.SetCornerRadius(Vector2 { X: r, Y: r })?;
         self.rim_geo.SetCornerRadius(Vector2 { X: (r - 0.5).max(0.0), Y: (r - 0.5).max(0.0) })?;
         self.fringe_geo.SetCornerRadius(Vector2 { X: (r - FRINGE_INSET).max(0.0), Y: (r - FRINGE_INSET).max(0.0) })?;

@@ -298,6 +298,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         return LRESULT(0);
     }
     match msg {
+        WM_SETTINGCHANGE | WM_THEMECHANGED => {
+            crate::prefs::refresh_material(crate::gamemode::is_active());
+            DefWindowProcW(hwnd, msg, wp, lp)
+        }
         WM_POWERBROADCAST => {
             crate::gamemode::reset_observations();
             if matches!(wp.0, 7 | 18) && crate::desktop_tiles::has_hosts() { debounce_monitor_reconcile(hwnd); }
@@ -341,6 +345,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         crate::updates::WM_DISMISS => { crate::updates::dismiss(); LRESULT(0) }
         crate::updates::WM_PROGRESS => { crate::updates::on_progress(wp.0, lp.0.max(0) as usize); LRESULT(0) }
         crate::prefs::WM_PREFS => {
+            crate::prefs::refresh_material(crate::gamemode::is_active());
             crate::desktop_tiles::sync_preferences();
             apply_autostart();
             if TAKEOVER_ALLOWED.load(Ordering::Relaxed) {

@@ -17,7 +17,23 @@ fn file() -> std::path::PathBuf {
     paths::config_dir().join("settings.cfg")
 }
 
-pub fn init() {
+static SAFE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+pub fn refresh_material(suspended: bool) {
+    use nacre_core::material::Style;
+    let material=get().material;
+    let appearance = if !SAFE.load(std::sync::atomic::Ordering::Relaxed)
+        && material.style == Style::FrostedPastel {
+        Some(nacre_ui::material::Appearance {
+            material, accent:accent(),
+            solid:suspended || sys::high_contrast() || !sys::conditions().transparency,
+        })
+    } else { None };
+    nacre_ui::material::configure(appearance);
+}
+
+pub fn init(safe: bool) {
+    SAFE.store(safe, std::sync::atomic::Ordering::Relaxed);
     let raw = std::fs::read_to_string(file()).ok();
     let has_autostart = raw
         .as_deref()
@@ -28,6 +44,7 @@ pub fn init() {
     }
     log::line("prefs", &format!("dimuat: {s:?}"));
     *CUR.lock().unwrap() = Some(s);
+    refresh_material(false);
 }
 
 pub fn get() -> Settings {

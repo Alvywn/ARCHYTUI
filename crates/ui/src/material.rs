@@ -17,14 +17,62 @@ fn glass_inputs(material: &MaterialParams, legacy: GlassParams) -> Result<GlassP
     }
 }
 
-pub fn create_panel(
-    comp: &Compositor,
-    parent: &ContainerVisual,
-    material: &MaterialParams,
-    legacy: GlassParams,
-) -> Result<GlassPanel> {
-    let inputs = glass_inputs(material, legacy)?;
-    GlassPanel::new(comp, parent, inputs)
+#[derive(Clone, Copy, PartialEq, Eq)]
+pub struct Appearance {
+    pub material: MaterialParams,
+    pub accent: [u8; 3],
+    pub solid: bool,
+}
+
+thread_local! {
+    static APPEARANCE: std::cell::Cell<Option<Appearance>> = const { std::cell::Cell::new(None) };
+}
+
+pub fn configure(appearance: Option<Appearance>) {
+    if APPEARANCE.replace(appearance) != appearance {
+        GlassPanel::refresh_all();
+    }
+}
+
+pub fn appearance() -> Option<Appearance> {
+    APPEARANCE.get()
+}
+
+impl Appearance {
+    pub fn colors(self, dark: bool) -> nacre_core::material::ContrastColors {
+        let fill = nacre_core::material::pastel(self.material.fill.rgb(self.accent), dark);
+        let fg = if dark { [255; 3] } else { [24; 3] };
+        nacre_core::material::enforce_contrast(
+            fill,
+            if self.solid {
+                255
+            } else {
+                self.material.opacity
+            },
+            fg,
+            fg,
+            [255; 3],
+        )
+    }
+
+    pub(crate) fn inputs(self, mut p: GlassParams) -> GlassParams {
+        let dark = u16::from(p.solid.R) + u16::from(p.solid.G) + u16::from(p.solid.B) < 384;
+        let colors = self.colors(dark);
+        let color = |[r, g, b]: [u8; 3], a| windows::UI::Color {
+            A: a,
+            R: r,
+            G: g,
+            B: b,
+        };
+        p.tint = color(colors.fill, colors.opacity);
+        p.solid = color(colors.fill, 255);
+        p.rim = color(colors.outline, 255);
+        p.blur_sigma = f32::from(self.material.blur);
+        p.saturation = 1.0;
+        p.highlight = 0.;
+        p.liquify = false;
+        p
+    }
 }
 
 pub fn glass_panel(
@@ -32,7 +80,8 @@ pub fn glass_panel(
     parent: &ContainerVisual,
     legacy: GlassParams,
 ) -> Result<GlassPanel> {
-    create_panel(comp, parent, &Style::Glass.preset(), legacy)
+    let inputs = glass_inputs(&Style::Glass.preset(), legacy)?;
+    GlassPanel::new(comp, parent, inputs)
 }
 
 #[cfg(test)]

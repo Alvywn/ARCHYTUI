@@ -225,6 +225,13 @@ impl MaterialParams {
         body
     }
 }
+/// Companion pastel palette derived from the user's accent. A dark surface
+/// retains a darker shade so its existing light labels remain readable.
+pub fn pastel(accent: Rgb, dark: bool) -> Rgb {
+    let base = if dark { 24 } else { 255 };
+    accent.map(|channel| ((u16::from(channel) + 3 * base) / 4) as u8)
+}
+
 pub type Rgb = [u8; 3];
 impl Tone {
     pub fn rgb(self, accent: Rgb) -> Rgb {
@@ -320,6 +327,19 @@ mod tests {
         Style::Glow,
         Style::Pixel,
     ];
+
+    #[test]
+    fn pastel_keeps_foreground_readable_across_backdrops() {
+        for accent in ACCENTS {
+            for dark in [true, false] {
+                let fg = if dark { [255; 3] } else { [24; 3] };
+                let fill = pastel(accent, dark);
+                let colors = enforce_contrast(fill, 205, fg, fg, fg);
+                assert_eq!(colors.text, fg);
+                assert_eq!(colors.opacity, 205);
+            }
+        }
+    }
 
     #[test]
     fn presets_and_palettes() {

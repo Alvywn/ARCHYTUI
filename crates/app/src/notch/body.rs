@@ -48,6 +48,7 @@ impl Body {
         let stage = comp.CreateContainerVisual()?;
         root.Children()?.InsertAtTop(&stage)?;
         let mut panel = nacre_ui::material::glass_panel(comp, &stage, glass_params(15.0 * dpi))?;
+        panel.set_scale(dpi)?;
         panel.set_tier(tier)?;
         let ear = (13.0 * dpi).ceil();
         let make_ear = |left: bool| -> windows_core::Result<(SpriteVisual, SpriteVisual, CompositionDrawingSurface)> {

@@ -115,6 +115,7 @@ fn register_game_components() {
     use gamemode::register;
 
     register("deferred display and settings", || {}, mainwin::resume_after_game);
+    register("surface materials", || prefs::refresh_material(true), || prefs::refresh_material(false));
     register("dismiss", || nacre_platform::input::set_suspended(true), || nacre_platform::input::set_suspended(false));
     register("shortcuts", macshortcuts::shutdown, macshortcuts::resume_after_game);
     register("spotlight", spotlight::pause_for_game, spotlight::resume_after_game);
@@ -206,7 +207,7 @@ fn main() {
         let _ = windows::Win32::System::Com::CoInitializeEx(None, windows::Win32::System::Com::COINIT_APARTMENTTHREADED);
     }
 
-    prefs::init();
+    prefs::init(args.safe_mode);
     gamemode::rules::allow_capture(!args.safe_mode);
     let pref = prefs::get();
     let game_trigger = nacre_core::gamemode::session_trigger(args.safe_mode, args.game_mode, args.game_mode_auto, pref.game_mode, pref.game_mode_auto);
