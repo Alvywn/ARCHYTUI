@@ -75,3 +75,23 @@ pub fn backdrop_blur_brush(comp: &Compositor, blur_sigma: f32, saturation: f32) 
     brush.SetSourceParameter(&HSTRING::from(SRC), &comp.CreateBackdropBrush()?)?;
     Ok(brush)
 }
+
+/// The graphics effect repeats a single native-size tile at both edges.
+pub(super) fn tiled_grain(comp: &Compositor) -> Result<CompositionEffectBrush> {
+    use nacre_core::material::{acrylic_grain, NOISE_SIDE};
+    use windows::Win32::Graphics::Direct2D::{CLSID_D2D1Border,D2D1_BORDER_EDGE_MODE_WRAP};
+    use windows::UI::Composition::CompositionStretch;
+    let gfx=crate::gfx::Gfx::shared(comp)?;
+    let surface=gfx.surface_from_bgra(NOISE_SIDE as u32,NOISE_SIDE as u32,&acrylic_grain())?;
+    let tile=comp.CreateSurfaceBrushWithSurface(&surface)?;
+    tile.SetStretch(CompositionStretch::None)?;
+    tile.SetHorizontalAlignmentRatio(0.)?;
+    tile.SetVerticalAlignmentRatio(0.)?;
+    let name=HSTRING::from("grain");
+    let source=CompositionEffectSourceParameter::Create(&name)?.cast()?;
+    let wrap=prop_u32(D2D1_BORDER_EDGE_MODE_WRAP.0 as u32)?;
+    let border=D2dEffect::make(CLSID_D2D1Border,vec![wrap.clone(),wrap],vec![source]);
+    let brush=comp.CreateEffectFactory(&border)?.CreateBrush()?;
+    brush.SetSourceParameter(&name,&tile)?;
+    Ok(brush)
+}

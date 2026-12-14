@@ -90,6 +90,8 @@ pub struct PanelState {
     fringe_geo: CompositionRoundedRectangleGeometry,
     fringe_off: Cell<bool>,
     spec: SpriteVisual,
+    highlight_brush: CompositionLinearGradientBrush,
+    has_grain: Cell<bool>,
     rim: ShapeVisual,
     clip_geo: CompositionRoundedRectangleGeometry,
     rim_geo: CompositionRoundedRectangleGeometry,
@@ -166,6 +168,7 @@ impl GlassPanel {
             fringe_geo,
             fringe_off: Cell::new(false),
             spec,
+            highlight_brush:sg, has_grain:Cell::new(false),
             rim,
             clip_geo,
             rim_geo,
@@ -319,6 +322,17 @@ impl PanelState {
                 self.glass.SetShadow(&shadow)?;
             } else { self.glass.SetShadow(None)?; }
         } else if self.glass.Shadow().is_ok() { self.glass.SetShadow(None)?; }
+        let textured=tier!=Tier::Solid && self.appearance.get().is_some_and(|a|
+            a.material.style==nacre_core::material::Style::AcrylicThick && a.material.noise);
+        if textured {
+            if let Ok(brush)=super::grain(&self.comp) {
+                self.spec.SetBrush(&brush)?;
+                self.has_grain.set(true);
+                self.spec.SetOpacity(0.24)?;
+            }
+        } else if self.has_grain.replace(false) {
+            self.spec.SetBrush(&self.highlight_brush)?;
+        }
         self.tier.set(tier);
         Ok(())
     }

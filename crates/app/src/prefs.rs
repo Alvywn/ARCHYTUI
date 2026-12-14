@@ -23,7 +23,7 @@ pub fn refresh_material(suspended: bool) {
     use nacre_core::material::Style;
     let material=get().material;
     let appearance = if !SAFE.load(std::sync::atomic::Ordering::Relaxed)
-        && material.style == Style::FrostedPastel {
+        && matches!(material.style, Style::FrostedPastel | Style::AcrylicThick) {
         Some(nacre_ui::material::Appearance {
             material, accent:accent(),
             solid:suspended || sys::high_contrast() || !sys::conditions().transparency,

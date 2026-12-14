@@ -1,4 +1,4 @@
-﻿# Inventaris Gaya Material ARCHYT
+# Inventaris Gaya Material ARCHYT
 
 Langkah 1, berdasarkan kode pada `a7e5f99`. Mengganti latar popup bersama akan menjangkau sebagian besar panel utama. Pekerjaan terbesar ada pada isi panel yang menggambar sendiri, terutama Ubin Desktop, folder, serta tepi Visor ketika ukurannya berubah.
 
@@ -66,3 +66,16 @@ Core perlu memeriksa teks terhadap isi pada 4,5:1 serta ikon dan garis penting p
 5. Ukur setiap gaya pada perangkat dan resolusi yang sama. Catat CPU proses dan GPU engine idle selama 60 detik setelah pemanasan, tiga pengulangan. Ulangi dengan 60 ubin, Quick Panel dan Start sejauh dapat dibuka bersamaan. Catat kombinasi yang benar-benar terlihat, serta bandingkan dengan keadaan tersembunyi dan Mode Game. **CPU/GPU: belum diukur.** Pemeriksaan Cargo tidak menguji keluaran visual.
 
 Kontrol Win32, dialog shell, gambar thumbnail, snapshot aplikasi lain dan HWND penerima input tetap di luar renderer material. Ubin, panel folder dan bayangan Visor memerlukan integrasi tersendiri sebelum gaya baru dapat dinilai lengkap.
+
+## Pengukuran otomatis Acrylic Tebal (Langkah 4)
+
+Satu proses release dengan konfigurasi sementara per gaya, 60 folder kosong tersusun terpisah, taskbar Windows dipertahankan. Uji memeriksa HWND panel terlihat dan mendapatkan 60 persegi dari region host ubin. Quick Panel menutup Start, dan Start menutup Quick Panel, sehingga keduanya diukur bergantian. Setelah jeda tiga detik, setiap baris memakai 12 sampel counter Windows dengan interval satu detik.
+
+| Gaya | Panel terbuka bersama 60 ubin | CPU ARCHYT (%) | GPU ARCHYT (%) | GPU DWM (%) |
+| --- | --- | ---: | ---: | ---: |
+| Kaca | Quick Panel | 0,072 | 0,005 | 4,037 |
+| Kaca | Start | 0,032 | 0,005 | 2,144 |
+| Acrylic Tebal | Quick Panel | 0,043 | 0,005 | 3,927 |
+| Acrylic Tebal | Start | 0,042 | 0,007 | 2,003 |
+
+CPU adalah selisih waktu prosesor dibagi waktu nyata dan jumlah prosesor logis. GPU adalah rata-rata utilisasi engine tersibuk per sampel untuk PID masing-masing. Angka DWM mencakup seluruh desktop. Ini satu pengambilan otomatis per kondisi pada satu mesin. Selisihnya belum cukup untuk menyimpulkan biaya umum atau akurasi tampilan. Verifikasi visual, pengulangan lebih panjang dan perbandingan lintas perangkat masih terbuka.

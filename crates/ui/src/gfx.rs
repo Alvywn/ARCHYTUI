@@ -19,16 +19,16 @@ pub struct Gfx {
 }
 
 thread_local! {
-    static SHARED: std::cell::RefCell<Option<Gfx>> = const { std::cell::RefCell::new(None) };
+    static SHARED: std::cell::RefCell<Option<(Compositor, Gfx)>> = const { std::cell::RefCell::new(None) };
 }
 
 impl Gfx {
     pub fn shared(comp: &Compositor) -> Result<Gfx> {
-        if let Some(g) = SHARED.with(|c| c.borrow().clone()) {
+        if let Some(g) = SHARED.with_borrow(|cache| cache.as_ref().filter(|(owner,_)| owner==comp).map(|(_,gfx)|gfx.clone())) {
             return Ok(g);
         }
         let g = Self::new(comp)?;
-        SHARED.with(|c| *c.borrow_mut() = Some(g.clone()));
+        SHARED.with(|c| *c.borrow_mut() = Some((comp.clone(),g.clone())));
         Ok(g)
     }
 

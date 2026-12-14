@@ -31,6 +31,11 @@ thread_local! {
 pub fn configure(appearance: Option<Appearance>) {
     if APPEARANCE.replace(appearance) != appearance {
         GlassPanel::refresh_all();
+        if !appearance.is_some_and(|a| {
+            a.material.style == Style::AcrylicThick && a.material.noise && !a.solid
+        }) {
+            crate::glass::clear_grain();
+        }
     }
 }
 
@@ -40,7 +45,13 @@ pub fn appearance() -> Option<Appearance> {
 
 impl Appearance {
     pub fn colors(self, dark: bool) -> nacre_core::material::ContrastColors {
-        let fill = nacre_core::material::pastel(self.material.fill.rgb(self.accent), dark);
+        let tone = self.material.fill.rgb(self.accent);
+        let fill = if self.material.style == Style::AcrylicThick {
+            let base = if dark { 18 } else { 240 };
+            tone.map(|v| ((u16::from(v) + 4 * base) / 5) as u8)
+        } else {
+            nacre_core::material::pastel(tone, dark)
+        };
         let fg = if dark { [255; 3] } else { [24; 3] };
         nacre_core::material::enforce_contrast(
             fill,

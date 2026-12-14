@@ -232,6 +232,21 @@ pub fn pastel(accent: Rgb, dark: bool) -> Rgb {
     accent.map(|channel| ((u16::from(channel) + 3 * base) / 4) as u8)
 }
 
+/// Premultiplied white grain, generated once when a compositor first needs it.
+pub const NOISE_SIDE: usize = 64;
+pub fn acrylic_grain() -> Vec<u8> {
+    let mut state = 0x621f_93a7u32;
+    let mut bytes = Vec::with_capacity(NOISE_SIDE * NOISE_SIDE * 4);
+    for _ in 0..NOISE_SIDE * NOISE_SIDE {
+        state ^= state << 13;
+        state ^= state >> 17;
+        state ^= state << 5;
+        let alpha = (state >> 27) as u8;
+        bytes.extend_from_slice(&[alpha; 4]);
+    }
+    bytes
+}
+
 pub type Rgb = [u8; 3];
 impl Tone {
     pub fn rgb(self, accent: Rgb) -> Rgb {
@@ -328,6 +343,18 @@ mod tests {
         Style::Pixel,
     ];
 
+    #[test]
+    fn grain_is_bounded_repeatable_and_premultiplied() {
+        let bytes = acrylic_grain();
+        assert_eq!(bytes, acrylic_grain());
+        assert_eq!(bytes.len(), 64 * 64 * 4);
+        assert!(bytes
+            .as_chunks::<4>()
+            .0
+            .iter()
+            .all(|px| *px == [px[3]; 4] && px[3] < 32));
+        assert!(bytes.contains(&31) && bytes.contains(&0));
+    }
     #[test]
     fn pastel_keeps_foreground_readable_across_backdrops() {
         for accent in ACCENTS {
