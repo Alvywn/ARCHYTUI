@@ -79,3 +79,39 @@ Satu proses release dengan konfigurasi sementara per gaya, 60 folder kosong ters
 | Acrylic Tebal | Start | 0,042 | 0,007 | 2,003 |
 
 CPU adalah selisih waktu prosesor dibagi waktu nyata dan jumlah prosesor logis. GPU adalah rata-rata utilisasi engine tersibuk per sampel untuk PID masing-masing. Angka DWM mencakup seluruh desktop. Ini satu pengambilan otomatis per kondisi pada satu mesin. Selisihnya belum cukup untuk menyimpulkan biaya umum atau akurasi tampilan. Verifikasi visual, pengulangan lebih panjang dan perbandingan lintas perangkat masih terbuka.
+
+## Gaya yang tersedia sampai Langkah 5
+
+Untuk mencoba satu gaya, ubah nilai `material_style` di `settings.cfg`, lalu mulai ulang ARCHYT. Pilih `frosted_pastel`, `acrylic_thick`, `glow`, atau `glass`. Palet aksen tetap dapat dipilih terpisah. Tema lama memilih Kaca secara otomatis. Pilihan visual di Settings dan gaya Pixel dijadwalkan pada langkah berikutnya.
+
+| Langkah | Hasil | Tes workspace (lulus / diabaikan) |
+| --- | --- | --- |
+| 3 · Frosted Pastel | Palet pastel mengikuti aksen dan peran terang/gelap, dengan radius, tepi, serta satu bayangan lembut. Commit `f55ef11`. | 354 / 2 |
+| 4 · Acrylic Tebal | Blur kuat dan grain 64×64 berulang. Compositor berbagi satu brush. Beralih gaya atau masuk mode Solid melepaskan referensi cache. Commit `4decf2e`. | 355 / 3 |
+| 5 · Glow | Isi gelap dan tepi aksen. Panel besar mendapat satu cahaya tepi. Start dan Quick Panel dapat menambahkan satu cahaya judul bila jumlah elemen yang dinilai paling banyak 12. Ubin, item folder dan kartu kecil memakai garis tepi. | 357 / 4 |
+
+Setiap langkah menjalankan `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets`, dan `cargo build --release`. Tes Composition yang diabaikan secara default dijalankan terpisah. Tes pertama memeriksa identitas brush bersama dan pembentukan brush baru setelah cache dilepas. Tes kedua melakukan 50 siklus pemilihan gaya, sembunyi/tampil, Solid, dan kembali ke Kaca pada panel yang sama. Pemeriksaan ini mencakup status renderer. Kesamaan piksel, fokus, jumlah handle sistem serta pemulihan seluruh aplikasi tetap memerlukan uji manual.
+
+### Sampel kinerja setelah integrasi ubin dan Glow
+
+Metodenya sama dengan pengukuran Langkah 4. Kolom GPU berisi rata-rata engine tersibuk PID tersebut per sampel. Setiap baris memakai 60 region ubin, satu panel terlihat dan 12 sampel. Konfigurasi uji sementara terpisah dari profil pengguna.
+
+| Gaya | Panel | CPU ARCHYT (%) | GPU ARCHYT (%) | GPU DWM (%) |
+| --- | --- | ---: | ---: | ---: |
+| Kaca | Quick Panel | 0,042 | 0,007 | 3,892 |
+| Kaca | Start | 0,043 | 0,004 | 2,138 |
+| Frosted Pastel | Quick Panel | 0,062 | 0,006 | 3,867 |
+| Frosted Pastel | Start | 0,053 | 0,003 | 1,987 |
+| Acrylic Tebal | Quick Panel | 0,064 | 0,005 | 4,204 |
+| Acrylic Tebal | Start | 0,042 | 0,002 | 2,115 |
+| Glow | Quick Panel | 0,053 | 0,005 | 6,920 |
+| Glow | Start | 0,064 | 0,003 | 1,987 |
+
+DWM mencapai rata-rata tertinggi pada Quick Panel dengan Glow dalam pengambilan ini. Karena counter DWM juga mencakup jendela lain dan setiap kondisi hanya diukur sekali, atribusi biaya ke Glow memerlukan pengulangan dalam kondisi desktop yang terkendali.
+
+### Uji manual yang masih terbuka
+
+- Periksa sambungan telinga, badan dan bayangan Visor saat membuka/menutup, juga bentuk klip serta kontras teks sekunder pada popup dan widget di wallpaper terang/gelap.
+- Pindahkan panel antara dua monitor dengan DPI berbeda. Periksa tepi ubin, seleksi folder, serta judul Glow pada tata letak padat dan renggang.
+- Aktifkan High Contrast atau matikan transparansi. Periksa Solid aman, kemudian pulihkan setelan Windows dan periksa gaya tersimpan. Ulangi dengan Mode Game masuk/keluar ketika panel terbuka dan ketika tersembunyi.
+- Bandingkan tangkapan layar Kaca dengan build sebelum migrasi. Pantau memori/handle saat mengganti gaya 50 kali. Dialog sistem dan kontrol Win32 tetap digambar Windows; bayangan luar dan telinga Visor memiliki jalur gambar tersendiri.

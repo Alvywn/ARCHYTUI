@@ -63,6 +63,7 @@ struct Host {
 
 #[derive(PartialEq)]
 struct PaintKey {
+    appearance:Option<nacre_ui::material::Appearance>,
     size: Size,
     dip: Size,
     dpi: u32,
@@ -191,6 +192,15 @@ pub(super) fn reload_imported() {
 pub fn shutdown() {
     destroy_manager();
     COMPOSITOR.with(|slot| slot.borrow_mut().take());
+}
+
+pub fn refresh_material() {
+    with_manager(|m| {
+        if !m.paused {
+            m.refresh();
+            m.paint_panel();
+        }
+    });
 }
 
 pub fn reconcile() {
@@ -584,6 +594,7 @@ impl Manager {
                     .collect();
                 let highlighted = self.drag.as_ref().and_then(|d| d.destination) == Some(tile.id());
                 let key = PaintKey {
+                    appearance:nacre_ui::material::appearance(),
                     size: Size {
                         width: relative.right - relative.left,
                         height: relative.bottom - relative.top,
@@ -921,6 +932,7 @@ impl TileDraw<'_> {
             },
         )?;
         children.InsertAtTop(&bg)?;
+        self.material_frame(&children, Rect{x:0,y:0,width,height}, highlighted)?;
         if let Some(layout) = tiles::icon_layout(Size {
             width: self.dip.width,
             height: self.dip.height,
@@ -1028,6 +1040,37 @@ impl TileDraw<'_> {
             Y: rect.height as f32,
         })?;
         Ok(visual)
+    }
+
+    // Tiles share only colour and stroke. Each frame is one shape with no
+    // backdrop, shadow, animation or noise surface.
+    fn material_frame(
+        &self,
+        children: &windows::UI::Composition::VisualCollection,
+        rect: Rect,
+        selected: bool,
+    ) -> windows::core::Result<()> {
+        let Some(a) = nacre_ui::material::appearance() else { return Ok(()) };
+        let colors = a.colors(true);
+        let color = |[r, g, b]: [u8; 3]| Color { A: 255, R: r, G: g, B: b };
+        let stroke = f32::from(a.material.stroke) * self.dpi as f32 / 96.;
+        let size = Vector2 { X: rect.width as f32, Y: rect.height as f32 };
+        let geo = self.comp.CreateRoundedRectangleGeometry()?;
+        geo.SetSize(Vector2 { X: (size.X - stroke).max(0.), Y: (size.Y - stroke).max(0.) })?;
+        geo.SetOffset(Vector2 { X: stroke / 2., Y: stroke / 2. })?;
+        let radius = (f32::from(a.material.radius) * self.dpi as f32 / 96.).min(size.X.min(size.Y) / 2.);
+        geo.SetCornerRadius(Vector2 { X: radius, Y: radius })?;
+        let shape = self.comp.CreateSpriteShapeWithGeometry(&geo)?;
+        let fill = if selected { a.accent.map(|v| v / 3) } else { colors.fill };
+        let outline = nacre_core::material::enforce_contrast(fill, 255, [255; 3], colors.icon, colors.outline).outline;
+        shape.SetFillBrush(&self.comp.CreateColorBrushWithColor(color(fill))?)?;
+        shape.SetStrokeThickness(stroke)?;
+        shape.SetStrokeBrush(&self.comp.CreateColorBrushWithColor(color(outline))?)?;
+        let visual = self.comp.CreateShapeVisual()?;
+        visual.Shapes()?.Append(&shape)?;
+        visual.SetSize(size)?;
+        visual.SetOffset(Vector3 { X: rect.x as f32, Y: rect.y as f32, Z: 0. })?;
+        children.InsertAtTop(&visual)
     }
 
     fn solid(

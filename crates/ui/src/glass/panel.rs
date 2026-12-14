@@ -74,6 +74,10 @@ thread_local! {
 
 pub struct PanelState {
     legacy: Cell<GlassParams>,
+    detail: bool,
+    hidden: Cell<bool>,
+    material_override: Option<nacre_core::material::MaterialParams>,
+    heading: std::cell::RefCell<Option<windows::UI::Composition::LayerVisual>>,
     requested: Cell<Tier>,
     scale: Cell<f32>,
     appearance: Cell<Option<crate::material::Appearance>>,
@@ -99,8 +103,22 @@ pub struct PanelState {
 
 impl GlassPanel {
     pub fn new(comp: &Compositor, parent: &ContainerVisual, p: GlassParams) -> Result<GlassPanel> {
+        Self::build(comp,parent,p,false,None)
+    }
+
+    pub fn detail(comp: &Compositor,parent: &ContainerVisual,p: GlassParams) -> Result<GlassPanel> {
+        Self::build(comp,parent,p,true,None)
+    }
+
+    pub(crate) fn build(
+        comp: &Compositor,
+        parent: &ContainerVisual,
+        p: GlassParams,
+        detail: bool,
+        material_override: Option<nacre_core::material::MaterialParams>,
+    ) -> Result<GlassPanel> {
         let legacy = p;
-        let appearance = crate::material::appearance();
+        let appearance = crate::material::resolve(material_override);
         let p = appearance.map_or(p, |a| a.inputs(p));
         let clip_geo = comp.CreateRoundedRectangleGeometry()?;
         clip_geo.SetCornerRadius(Vector2 { X: p.radius, Y: p.radius })?;
@@ -146,14 +164,14 @@ impl GlassPanel {
         rim.Shapes()?.Append(&fringe_shape)?;
         rim.Shapes()?.Append(&rim_shape)?;
 
-        let kids = parent.Children()?;
-        kids.InsertAtTop(&glass)?;
-        kids.InsertAtTop(&tint)?;
-        kids.InsertAtTop(&spec)?;
-        kids.InsertAtTop(&rim)?;
-
         let panel = GlassPanel(std::rc::Rc::new(PanelState {
-            legacy: Cell::new(legacy), requested: Cell::new(Tier::Full), scale: Cell::new(1.),
+            detail,
+            hidden: Cell::new(false),
+            material_override,
+            heading: Default::default(),
+            legacy: Cell::new(legacy),
+            requested: Cell::new(Tier::Full),
+            scale: Cell::new(1.),
             appearance: Cell::new(appearance),
             comp: comp.clone(),
             p: Cell::new(p),
@@ -168,7 +186,8 @@ impl GlassPanel {
             fringe_geo,
             fringe_off: Cell::new(false),
             spec,
-            highlight_brush:sg, has_grain:Cell::new(false),
+            highlight_brush: sg,
+            has_grain: Cell::new(false),
             rim,
             clip_geo,
             rim_geo,
@@ -179,34 +198,104 @@ impl GlassPanel {
         if appearance.is_some() {
             panel.set_radius(legacy.radius)?;
         }
+        let kids = parent.Children()?;
+        let visuals: [windows::UI::Composition::Visual; 4] =
+            [panel.glass.cast()?, panel.tint.cast()?, panel.spec.cast()?, panel.rim.cast()?];
+        for (index, visual) in visuals.iter().enumerate() {
+            if let Err(error) = kids.InsertAtTop(visual) {
+                for prior in &visuals[..index] {
+                    let _ = kids.Remove(prior);
+                }
+                return Err(error);
+            }
+        }
         PANELS.with_borrow_mut(|list| {
             list.retain(|entry| entry.strong_count() > 0);
             list.push(std::rc::Rc::downgrade(&panel.0));
         });
         Ok(panel)
     }
+    pub fn window_visible(root: &ContainerVisual, visible: bool) {
+        PANELS.with_borrow(|list| {
+            for panel in list.iter().filter_map(std::rc::Weak::upgrade) {
+                let mut ancestor = panel.glass.Parent();
+                while let Ok(parent) = ancestor {
+                    if parent == *root {
+                        if panel.hidden.replace(!visible) == visible && panel.appearance.get().is_some() {
+                            let _ = panel.set_tier(panel.requested.get());
+                        }
+                        break;
+                    }
+                    ancestor = parent.Parent();
+                }
+            }
+        });
+    }
+
     pub(crate) fn refresh_all() {
-        PANELS.with_borrow_mut(|list| list.retain(|entry| {
-            let Some(p) = entry.upgrade() else { return false };
-            p.appearance.set(crate::material::appearance());
-            let legacy = p.legacy.get();
-            let _ = p.set_params(legacy).and_then(|_| p.set_radius(legacy.radius));
-            true
-        }));
+        PANELS.with_borrow_mut(|list| {
+            list.retain(|entry| {
+                let Some(p) = entry.upgrade() else { return false };
+                p.appearance.set(crate::material::resolve(p.material_override));
+                let legacy = p.legacy.get();
+                let _ = p.set_params(legacy).and_then(|_| p.set_radius(legacy.radius));
+                true
+            })
+        });
     }
 }
 impl PanelState {
-    pub fn set_scale(&self, scale:f32) -> Result<()> {
-        if self.scale.replace(scale)==scale { return Ok(()) }
+    /// One heading per panel. Layouts with many visible items spend their
+    /// entire shadow budget on the surface edge.
+    pub fn heading_parent(&self, parent: &ContainerVisual, elements: usize) -> ContainerVisual {
+        self.heading.borrow_mut().take();
+        let Some(a) = self.appearance.get().filter(|a| a.material.style == nacre_core::material::Style::Glow) else {
+            return parent.clone();
+        };
+        if nacre_core::material::glow_budget(elements, self.detail, self.tier.get() == Tier::Solid) < 2 {
+            return parent.clone();
+        }
+        let create = || -> Result<ContainerVisual> {
+            let layer = self.comp.CreateLayerVisual()?;
+            layer.SetRelativeSizeAdjustment(Vector2 { X: 1., Y: 1. })?;
+            let Some(effect) = a.material.layers.iter().flatten().find(|l| l.kind == nacre_core::material::LayerKind::Glow) else {
+                return Ok(parent.clone());
+            };
+            let shadow = self.shadow(effect, a.accent)?;
+            layer.SetShadow(&shadow)?;
+            let group = layer.cast()?;
+            parent.Children()?.InsertAtTop(&layer)?;
+            *self.heading.borrow_mut() = Some(layer);
+            Ok(group)
+        };
+        create().unwrap_or_else(|_| parent.clone())
+    }
+
+    fn shadow(&self, layer: &nacre_core::material::Layer, accent: [u8; 3]) -> Result<windows::UI::Composition::DropShadow> {
+        let shadow = self.comp.CreateDropShadow()?;
+        let [r, g, b] = layer.color.rgb(accent);
+        shadow.SetColor(Color { A: 255, R: r, G: g, B: b })?;
+        shadow.SetOpacity(f32::from(layer.opacity) / 255.)?;
+        shadow.SetBlurRadius(f32::from(layer.blur) * self.scale.get())?;
+        shadow.SetOffset(Vector3 { X: f32::from(layer.x) * self.scale.get(), Y: f32::from(layer.y) * self.scale.get(), Z: 0. })?;
+        shadow.SetSourcePolicy(windows::UI::Composition::CompositionDropShadowSourcePolicy::InheritFromVisualContent)?;
+        Ok(shadow)
+    }
+    pub fn set_scale(&self, scale: f32) -> Result<()> {
+        if self.scale.replace(scale) == scale {
+            return Ok(());
+        }
         if self.appearance.get().is_some() {
             self.set_params(self.legacy.get())?;
             self.set_radius(self.legacy.get().radius)?;
         }
         Ok(())
     }
-    fn radius(&self, requested:f32) -> f32 {
-        if requested<=0. {return requested}
-        self.appearance.get().map_or(requested, |a| f32::from(a.material.radius)*self.scale.get())
+    fn radius(&self, requested: f32) -> f32 {
+        if requested <= 0. {
+            return requested;
+        }
+        self.appearance.get().map_or(requested, |a| f32::from(a.material.radius) * self.scale.get())
     }
 
     pub fn tier(&self) -> Tier {
@@ -293,7 +382,11 @@ impl PanelState {
     }
 
     fn effective_tier(&self, requested: Tier) -> Tier {
-        if self.appearance.get().is_some_and(|a| a.solid) {Tier::Solid} else {requested}
+        if crate::material::solid_only() || self.appearance.get().is_some_and(|a| a.solid || self.hidden.get()) {
+            Tier::Solid
+        } else {
+            requested
+        }
     }
     fn apply_tier(&self, tier: Tier) -> Result<()> {
         let p = self.p.get();
@@ -304,28 +397,45 @@ impl PanelState {
         };
         let (brush, tier): (CompositionBrush, Tier) = match effect {
             Some(Ok(b)) => (b.cast()?, tier),
-            _ => (self.comp.CreateColorBrushWithColor(p.solid)?.cast()?, Tier::Solid),
+            _ => (self.comp.CreateColorBrushWithColor(if crate::material::solid_only() && p.solid.A != 0 {
+                Color { A:255, ..p.solid }
+            } else {p.solid})?.cast()?, Tier::Solid),
         };
         self.glass.SetBrush(&brush)?;
         self.tint.SetOpacity(if tier == Tier::Solid { 0.0 } else { 1.0 })?;
         self.spec.SetOpacity(p.highlight * if tier == Tier::Solid { 0.5 } else { 1.0 })?;
         if let Some(a) = self.appearance.get() {
-            self.rim_shape.SetStrokeThickness(f32::from(a.material.stroke)*self.scale.get())?;
-            if let Some(layer) = a.material.layers.iter().flatten().next().filter(|_| tier != Tier::Solid) {
-                let shadow = self.comp.CreateDropShadow()?;
-                let [r,g,b] = layer.color.rgb(a.accent);
-                shadow.SetColor(Color {A:255,R:r,G:g,B:b})?;
-                shadow.SetOpacity(f32::from(layer.opacity)/255.)?;
-                shadow.SetBlurRadius(f32::from(layer.blur)*self.scale.get())?;
-                shadow.SetOffset(Vector3 {X:f32::from(layer.x)*self.scale.get(),Y:f32::from(layer.y)*self.scale.get(),Z:0.})?;
-                shadow.SetSourcePolicy(windows::UI::Composition::CompositionDropShadowSourcePolicy::InheritFromVisualContent)?;
+            self.rim_shape.SetStrokeThickness(f32::from(a.material.stroke) * self.scale.get())?;
+            if let Some(layer) = a.material.layers.iter().flatten().next().filter(|_| tier != Tier::Solid && !self.detail) {
+                let shadow = self.shadow(layer, a.accent)?;
                 self.glass.SetShadow(&shadow)?;
-            } else { self.glass.SetShadow(None)?; }
-        } else if self.glass.Shadow().is_ok() { self.glass.SetShadow(None)?; }
-        let textured=tier!=Tier::Solid && self.appearance.get().is_some_and(|a|
-            a.material.style==nacre_core::material::Style::AcrylicThick && a.material.noise);
+            } else {
+                self.glass.SetShadow(None)?;
+            }
+        } else if self.glass.Shadow().is_ok() {
+            self.glass.SetShadow(None)?;
+        }
+        if let Some(layer) = self.heading.borrow().as_ref() {
+            if let Some((a, effect)) = self
+                .appearance
+                .get()
+                .filter(|a| a.material.style == nacre_core::material::Style::Glow && tier != Tier::Solid)
+                .and_then(|a| {
+                    a.material.layers.into_iter().flatten().find(|l| l.kind == nacre_core::material::LayerKind::Glow).map(|l| (a, l))
+                })
+            {
+                layer.SetShadow(&self.shadow(&effect, a.accent)?)?;
+            } else {
+                layer.SetShadow(None)?;
+            }
+        }
+        let textured = tier != Tier::Solid
+            && self
+                .appearance
+                .get()
+                .is_some_and(|a| a.material.style == nacre_core::material::Style::AcrylicThick && a.material.noise);
         if textured {
-            if let Ok(brush)=super::grain(&self.comp) {
+            if let Ok(brush) = super::grain(&self.comp) {
                 self.spec.SetBrush(&brush)?;
                 self.has_grain.set(true);
                 self.spec.SetOpacity(0.24)?;

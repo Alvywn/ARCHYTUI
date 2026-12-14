@@ -25,11 +25,17 @@ pub struct Appearance {
 }
 
 thread_local! {
+    static SOLID_ONLY: std::cell::Cell<bool> = const {std::cell::Cell::new(false)};
     static APPEARANCE: std::cell::Cell<Option<Appearance>> = const { std::cell::Cell::new(None) };
 }
 
-pub fn configure(appearance: Option<Appearance>) {
-    if APPEARANCE.replace(appearance) != appearance {
+pub(crate) fn solid_only() -> bool {
+    SOLID_ONLY.get()
+}
+
+pub fn configure(appearance: Option<Appearance>, solid_only: bool) {
+    let tier_changed = SOLID_ONLY.replace(solid_only) != solid_only;
+    if APPEARANCE.replace(appearance) != appearance || tier_changed {
         GlassPanel::refresh_all();
         if !appearance.is_some_and(|a| {
             a.material.style == Style::AcrylicThick && a.material.noise && !a.solid
@@ -43,16 +49,50 @@ pub fn appearance() -> Option<Appearance> {
     APPEARANCE.get()
 }
 
+pub(crate) fn resolve(explicit: Option<MaterialParams>) -> Option<Appearance> {
+    let session = appearance();
+    match explicit {
+        None => session,
+        Some(m) if m.style == Style::Glass => None,
+        Some(material) => Some(Appearance {
+            material,
+            accent: session.map_or(nacre_core::settings::ACCENTS[0], |a| a.accent),
+            solid: session.is_some_and(|a| a.solid),
+        }),
+    }
+}
+
+pub fn create_panel(
+    comp: &Compositor,
+    parent: &ContainerVisual,
+    material: &MaterialParams,
+    legacy: GlassParams,
+) -> Result<GlassPanel> {
+    if !material.validate() {
+        return Err(Error::from_hresult(E_INVALIDARG));
+    }
+    if material.style == Style::Pixel {
+        return Err(Error::from_hresult(E_NOTIMPL));
+    }
+    GlassPanel::build(comp, parent, legacy, false, Some(*material))
+}
+
 impl Appearance {
     pub fn colors(self, dark: bool) -> nacre_core::material::ContrastColors {
         let tone = self.material.fill.rgb(self.accent);
-        let fill = if self.material.style == Style::AcrylicThick {
+        let fill = if self.material.style == Style::Glow {
+            tone.map(|v| v.min(40))
+        } else if self.material.style == Style::AcrylicThick {
             let base = if dark { 18 } else { 240 };
             tone.map(|v| ((u16::from(v) + 4 * base) / 5) as u8)
         } else {
             nacre_core::material::pastel(tone, dark)
         };
-        let fg = if dark { [255; 3] } else { [24; 3] };
+        let fg = if dark || self.material.style == Style::Glow {
+            [255; 3]
+        } else {
+            [24; 3]
+        };
         nacre_core::material::enforce_contrast(
             fill,
             if self.solid {
@@ -62,7 +102,11 @@ impl Appearance {
             },
             fg,
             fg,
-            [255; 3],
+            if self.material.style == Style::Glow {
+                self.accent
+            } else {
+                [255; 3]
+            },
         )
     }
 
@@ -99,6 +143,68 @@ pub fn glass_panel(
 mod tests {
     use super::*;
 
+    #[test]
+    fn rendered_presets_meet_contrast_for_all_accents() {
+        for style in [Style::FrostedPastel, Style::AcrylicThick, Style::Glow] {
+            for accent in nacre_core::settings::ACCENTS {
+                for dark in [true, false] {
+                    for solid in [true, false] {
+                        let a = Appearance {
+                            material: style.preset(),
+                            accent,
+                            solid,
+                        };
+                        let colors = a.colors(dark);
+                        for bg in [0u32, 255] {
+                            let alpha = u32::from(colors.opacity);
+                            let fill = colors.fill.map(|v| {
+                                ((u32::from(v) * alpha + bg * (255 - alpha) + 127) / 255) as u8
+                            });
+                            assert!(nacre_core::material::contrast_ratio(fill, colors.text) >= 4.5);
+                            assert!(
+                                nacre_core::material::contrast_ratio(fill, colors.outline) >= 3.
+                            );
+                            assert!(nacre_core::material::contrast_ratio(fill, colors.icon) >= 3.);
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[test]
+    #[ignore = "requires a Windows Composition dispatcher and a graphics device"]
+    fn live_switches_restore_hidden_and_requested_tiers() {
+        use crate::glass::Tier;
+        let host = crate::host::Host::new().unwrap();
+        let root = host.compositor.CreateContainerVisual().unwrap();
+        let p = glass_panel(
+            &host.compositor,
+            &root,
+            GlassParams::dark((400., 200.), 12.),
+        )
+        .unwrap();
+        for i in 0..50 {
+            let style = [Style::FrostedPastel, Style::AcrylicThick, Style::Glow][i % 3];
+            let a = Appearance {
+                material: style.preset(),
+                accent: [40, 160, 200],
+                solid: false,
+            };
+            configure(Some(a), false);
+            p.set_tier(Tier::Light).unwrap();
+            assert_eq!(p.tier(), Tier::Light);
+            GlassPanel::window_visible(&root, false);
+            assert_eq!(p.tier(), Tier::Solid);
+            GlassPanel::window_visible(&root, true);
+            assert_eq!(p.tier(), Tier::Light);
+            configure(Some(Appearance { solid: true, ..a }), true);
+            assert_eq!(p.tier(), Tier::Solid);
+            configure(None, true);
+            assert_eq!(p.tier(), Tier::Solid);
+            configure(None, false);
+            assert_eq!(p.tier(), Tier::Light);
+        }
+    }
     #[test]
     fn glass_preserves_every_composition_input() {
         for mut input in [

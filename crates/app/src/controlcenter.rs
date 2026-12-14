@@ -531,7 +531,7 @@ impl Cc {
     fn glass(&self, parent: &ContainerVisual, r: Rect, radius: f32) -> Option<GlassPanel> {
         let look = prefs::look(prefs::Role::Dark);
         let base = GlassParams::dark((r.2, r.3), radius);
-        let p = nacre_ui::material::glass_panel(&self.comp, parent, prefs::apply(base, &look)).ok()?;
+        let p = GlassPanel::detail(&self.comp, parent, prefs::apply(base, &look)).ok()?;
         let _ = p.set_rect(r.0, r.1, r.2, r.3);
         let _ = p.set_radius(radius);
         Some(p)
@@ -608,7 +608,9 @@ impl Cc {
         let m = (8.0 * dpi).round();
         PAD.store(m.to_bits(), std::sync::atomic::Ordering::Relaxed);
         let _ = popup.set_rect(x - m as i32, y - m as i32, (pw + 2.0 * m).ceil() as i32, (ph + 2.0 * m).ceil() as i32);
-        let _ = popup.panel.set_rect(0.0, 0.0, 0.0, 0.0);
+        if nacre_ui::material::appearance().is_some_and(|a| a.material.style==nacre_core::material::Style::Glow) {
+            let _=popup.panel.set_rect(m,m,pw,ph);
+        } else { let _ = popup.panel.set_rect(0.0, 0.0, 0.0, 0.0); }
         let _ = popup.content.SetOffset(Vector3 { X: m, Y: m, Z: 0.0 });
         let content = popup.content.clone();
 
@@ -664,7 +666,8 @@ impl Cc {
             panels.push(g);
         }
         let (lw, _) = measure(label, &Style { px: (13.0 * dpi) as i32, weight: 600 });
-        self.text(eparent, label, (13.0 * dpi) as i32, 600, WHITE, bx + ((bw - lw as f32) / 2.0).max(8.0 * dpi), edit_btn.1 + 8.0 * dpi, bw - 16.0 * dpi, 1.0);
+        let heading=popup.panel.heading_parent(eparent,placed.len()+slots.len());
+        self.text(&heading, label, (13.0 * dpi) as i32, 600, WHITE, bx + ((bw - lw as f32) / 2.0).max(8.0 * dpi), edit_btn.1 + 8.0 * dpi, bw - 16.0 * dpi, 1.0);
         let chip = self.draw_chip(&content, &inuse, pw, dpi, &mut groups, &mut panels);
         self.intro_items.clear();
         if self.intro {

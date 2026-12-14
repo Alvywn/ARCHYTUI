@@ -247,6 +247,17 @@ pub fn acrylic_grain() -> Vec<u8> {
     bytes
 }
 
+/// A large surface gets one edge glow; sparse content can add one heading.
+pub fn glow_budget(elements: usize, detail: bool, suspended: bool) -> u8 {
+    if detail || suspended {
+        0
+    } else if elements > 12 {
+        1
+    } else {
+        2
+    }
+}
+
 pub type Rgb = [u8; 3];
 impl Tone {
     pub fn rgb(self, accent: Rgb) -> Rgb {
@@ -366,6 +377,14 @@ mod tests {
                 assert_eq!(colors.opacity, 205);
             }
         }
+    }
+
+    #[test]
+    fn glow_budget_degrades_at_boundary() {
+        assert_eq!(glow_budget(12, false, false), 2);
+        assert_eq!(glow_budget(13, false, false), 1);
+        assert_eq!(glow_budget(usize::MAX, true, false), 0);
+        assert_eq!(glow_budget(0, false, true), 0);
     }
 
     #[test]

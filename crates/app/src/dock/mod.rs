@@ -916,6 +916,7 @@ impl Dock {
             kill(self.hwnd, TIMER_HIDEWIN);
             self.set_region(self.tracking || self.edge_armed);
             unsafe {
+                nacre_ui::glass::GlassPanel::window_visible(&self._surface.root,true);
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
             crate::topmost::request_raise();
@@ -2279,6 +2280,7 @@ impl Dock {
             TIMER_HIDEWIN => {
                 if !self.shown {
                     unsafe {
+                        nacre_ui::glass::GlassPanel::window_visible(&self._surface.root,false);
                         let _ = ShowWindow(self.hwnd, SW_HIDE);
                     }
                 }

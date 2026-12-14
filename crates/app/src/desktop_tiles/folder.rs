@@ -299,6 +299,7 @@ impl Manager {
                     B: 43,
                 },
             )?)?;
+            draw.material_frame(&children,back,false)?;
             panel.hits.clear();
             if f.items().is_empty() {
                 if let Some(v) = draw.label(
@@ -316,6 +317,7 @@ impl Manager {
                 if index == panel.selected {
                     children.InsertAtTop(&draw.solid(px, prefs::accent_c(150))?)?;
                 }
+                draw.material_frame(&children,px,index==panel.selected)?;
                 let frame = draw.pixels(Rect {
                     x: cell.x + (cell.width - grid.icon_dip) / 2,
                     y: cell.y + 2,

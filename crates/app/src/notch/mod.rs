@@ -2039,6 +2039,7 @@ impl Notch {
             }
             kill(self.hwnd, T_HIDEWIN);
             unsafe {
+                nacre_ui::glass::GlassPanel::window_visible(&self._surface.root,true);
                 let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
             }
             crate::topmost::request_raise();
@@ -2347,6 +2348,7 @@ impl Notch {
             T_HIDEWIN => {
                 if !self.shown {
                     unsafe {
+                        nacre_ui::glass::GlassPanel::window_visible(&self._surface.root,false);
                         let _ = ShowWindow(self.hwnd, SW_HIDE);
                     }
                     if let Some(sh) = &self.shadow {

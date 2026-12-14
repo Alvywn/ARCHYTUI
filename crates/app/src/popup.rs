@@ -45,20 +45,37 @@ impl Popup {
                 ..Default::default()
             });
             let hwnd = CreateWindowExW(
-                WS_EX_NOREDIRECTIONBITMAP | WS_EX_TOPMOST | WS_EX_TOOLWINDOW | if activatable { WINDOW_EX_STYLE(0) } else { WS_EX_NOACTIVATE } | ex_extra,
+                WS_EX_NOREDIRECTIONBITMAP
+                    | WS_EX_TOPMOST
+                    | WS_EX_TOOLWINDOW
+                    | if activatable { WINDOW_EX_STYLE(0) } else { WS_EX_NOACTIVATE }
+                    | ex_extra,
                 class,
                 PCWSTR::null(),
                 WS_POPUP,
-                0, 0, 10, 10,
-                None, None, Some(hi), None,
+                0,
+                0,
+                10,
+                10,
+                None,
+                None,
+                Some(hi),
+                None,
             )?;
-            let surface = attach(comp, hwnd, (10.0, 10.0))?;
-            let panel = nacre_ui::material::glass_panel(comp, &surface.root, glass)?;
-            // SAFETY: hwnd is the newly created, live popup window.
-            panel.set_scale(windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as f32 / 96.)?;
-            let content = comp.CreateContainerVisual()?;
-            surface.root.Children()?.InsertAtTop(&content)?;
-            Ok(Popup { hwnd, surface, panel, content, rect: (0, 0, 10, 10) })
+            let result = (|| {
+                let surface = attach(comp, hwnd, (10.0, 10.0))?;
+                let panel = nacre_ui::material::glass_panel(comp, &surface.root, glass)?;
+                // SAFETY: hwnd is the newly created, live popup window.
+                panel.set_scale(windows::Win32::UI::HiDpi::GetDpiForWindow(hwnd).max(96) as f32 / 96.)?;
+                let content = comp.CreateContainerVisual()?;
+                surface.root.Children()?.InsertAtTop(&content)?;
+                Ok(Popup { hwnd, surface, panel, content, rect: (0, 0, 10, 10) })
+            })();
+            if result.is_err() {
+                // SAFETY: construction failed before ownership of this HWND was returned.
+                let _ = DestroyWindow(hwnd);
+            }
+            result
         }
     }
 
@@ -77,6 +94,7 @@ impl Popup {
     }
 
     pub fn show_active(&self) {
+        GlassPanel::window_visible(self.root(),true);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOW);
             let _ = SetForegroundWindow(self.hwnd);
@@ -84,6 +102,7 @@ impl Popup {
     }
 
     pub fn show(&self) {
+        GlassPanel::window_visible(self.root(),true);
         unsafe {
             let _ = ShowWindow(self.hwnd, SW_SHOWNOACTIVATE);
         }
@@ -169,6 +188,7 @@ impl Popup {
 
 
     pub fn hide(&self) {
+        GlassPanel::window_visible(self.root(),false);
         if crate::gamemode::is_active() {
             for property in ["Offset", "Offset.Y", "Scale", "Opacity"] {
                 let _ = self.root().StopAnimation(&windows::core::HSTRING::from(property));

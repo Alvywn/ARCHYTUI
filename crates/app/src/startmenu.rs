@@ -703,7 +703,8 @@ impl State {
         } else {
             prefs::tr("Aplikasi").to_string()
         };
-        self.text(&content, &hdr, 12.5 * d, 700, fg, 20.0 * d, y, 0, 0.85, None);
+        let heading=self.popup.panel.heading_parent(&content,self.apps.len().min(ROWS*COLS)+self.tray.len());
+        self.text(&heading, &hdr, 12.5 * d, 700, fg, 20.0 * d, y, 0, 0.85, None);
         let total_rows = self.apps.len().div_ceil(COLS).max(1);
         let max_scroll_row = total_rows.saturating_sub(ROWS);
         self.scroll_row = self.scroll_row.min(max_scroll_row);

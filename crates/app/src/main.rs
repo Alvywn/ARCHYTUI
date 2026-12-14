@@ -337,7 +337,7 @@ fn main() {
     if let Some(automatic) = game_trigger {
 
         register_game_components();
-        if let Some((hwnd, _)) = &demo { gamemode::register_demo(*hwnd); }
+        if let Some(demo) = &demo { gamemode::register_demo(demo.hwnd); }
         gamemode::init(main_hwnd, automatic);
     }
     unsafe {
@@ -371,7 +371,12 @@ fn main() {
     std::process::exit(0);
 }
 
-fn demo_surface(host: &nacre_ui::host::Host) -> windows::core::Result<(windows::Win32::Foundation::HWND, nacre_ui::host::Surface)> {
+struct DemoSurface {
+    hwnd: windows::Win32::Foundation::HWND,
+    _surface: nacre_ui::host::Surface,
+    _panel: nacre_ui::glass::GlassPanel,
+}
+fn demo_surface(host: &nacre_ui::host::Host) -> windows::core::Result<DemoSurface> {
     unsafe {
         let hi: HINSTANCE = GetModuleHandleW(None)?.into();
         let class = w!("NacreDemo");
@@ -390,11 +395,11 @@ fn demo_surface(host: &nacre_ui::host::Host) -> windows::core::Result<(windows::
             None, None, Some(hi), None,
         )?;
         let surface = host.attach(hwnd, (w_ as f32, h_ as f32))?;
-        nacre_ui::glass::add_panel(
+        let panel = nacre_ui::material::glass_panel(
             &host.compositor,
             &surface.root,
             nacre_ui::glass::GlassParams::light((w_ as f32, h_ as f32), 24.0),
         )?;
-        Ok((hwnd, surface))
+        Ok(DemoSurface { hwnd, _surface: surface, _panel: panel })
     }
 }

@@ -21,15 +21,24 @@ static SAFE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(
 
 pub fn refresh_material(suspended: bool) {
     use nacre_core::material::Style;
-    let material=get().material;
+    let material = get().material;
+    let solid = suspended || sys::high_contrast() || !sys::conditions().transparency;
     let appearance = if !SAFE.load(std::sync::atomic::Ordering::Relaxed)
-        && matches!(material.style, Style::FrostedPastel | Style::AcrylicThick) {
+        && matches!(material.style, Style::FrostedPastel | Style::AcrylicThick | Style::Glow)
+    {
         Some(nacre_ui::material::Appearance {
-            material, accent:accent(),
-            solid:suspended || sys::high_contrast() || !sys::conditions().transparency,
+            material,
+            accent: accent(),
+            solid,
         })
-    } else { None };
-    nacre_ui::material::configure(appearance);
+    } else {
+        None
+    };
+    let previous = nacre_ui::material::appearance();
+    nacre_ui::material::configure(appearance, solid);
+    if !suspended && previous != appearance {
+        crate::desktop_tiles::refresh_material();
+    }
 }
 
 pub fn init(safe: bool) {
@@ -106,13 +115,15 @@ pub enum Role {
 }
 
 pub fn bar_look() -> Look {
-    settings::bar_look(&get(), sys::apps_dark())
+    let mut look=settings::bar_look(&get(), sys::apps_dark());
+    apply_glow_foreground(&mut look);
+    look
 }
 
 pub fn look(role: Role) -> Look {
     let mut s = get();
     let dark_sys = sys::apps_dark();
-    match role {
+    let mut look=match role {
         Role::Dock => settings::look(&s, dark_sys, s.dock_material),
         Role::Notch => {
             s.theme = settings::Theme::Dark;
@@ -123,6 +134,15 @@ pub fn look(role: Role) -> Look {
             s.theme = settings::Theme::Dark;
             settings::look(&s, dark_sys, s.dock_material)
         }
+    };
+    apply_glow_foreground(&mut look);
+    look
+}
+
+fn apply_glow_foreground(look: &mut Look) {
+    if let Some(a) = nacre_ui::material::appearance().filter(|a| a.material.style == nacre_core::material::Style::Glow) {
+        look.dark = true;
+        look.fg = a.colors(true).text;
     }
 }
 
