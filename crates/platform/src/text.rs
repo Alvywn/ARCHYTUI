@@ -15,20 +15,33 @@ thread_local! {
 }
 
 pub fn set_pixel_font(requested: Option<nacre_core::material::Font>) {
+    PIXEL_FACE.set(requested.map(pixel_face));
+}
+
+pub fn pixel_face(font: nacre_core::material::Font) -> &'static str {
     use nacre_core::material::Font;
     static AVAILABLE: std::sync::OnceLock<Vec<&'static str>> = std::sync::OnceLock::new();
-    PIXEL_FACE.set(requested.map(|font| {
-        let faces = AVAILABLE.get_or_init(|| {
-            [Font::Consolas, Font::Cascadia, Font::Courier].into_iter()
-                .map(Font::key).filter(|face| font_exists(face)).collect()
-        });
-        faces.iter().copied().find(|name| *name == font.key())
-            .or_else(|| faces.first().copied()).unwrap_or("Segoe UI")
-    }));
+    let faces = AVAILABLE.get_or_init(|| {
+        [Font::Consolas, Font::Cascadia, Font::Courier]
+            .into_iter()
+            .map(Font::key)
+            .filter(|face| font_exists(face))
+            .collect()
+    });
+    faces
+        .iter()
+        .copied()
+        .find(|name| *name == font.key())
+        .or_else(|| faces.first().copied())
+        .unwrap_or("Segoe UI")
 }
 
 pub fn text_face() -> &'static str {
     if let Some(face) = PIXEL_FACE.get() { return face; }
+    standard_face()
+}
+
+pub fn standard_face()->&'static str {
     static FACE: std::sync::OnceLock<&'static str> = std::sync::OnceLock::new();
     FACE.get_or_init(|| pick_face(load_bundled_fonts(), font_exists("Segoe UI Variable Text")))
 }

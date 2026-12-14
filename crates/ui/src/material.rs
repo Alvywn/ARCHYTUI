@@ -52,15 +52,13 @@ pub fn appearance() -> Option<Appearance> {
     APPEARANCE.get()
 }
 
-pub(crate) fn resolve(explicit: Option<MaterialParams>) -> Option<Appearance> {
-    let session = appearance();
+pub(crate) fn resolve(explicit: Option<Appearance>) -> Option<Appearance> {
     match explicit {
-        None => session,
-        Some(m) if m.style == Style::Glass => None,
-        Some(material) => Some(Appearance {
-            material,
-            accent: session.map_or(nacre_core::settings::ACCENTS[0], |a| a.accent),
-            solid: session.is_some_and(|a| a.solid),
+        None => appearance(),
+        Some(a) if a.material.style == Style::Glass => None,
+        Some(a) => Some(Appearance {
+            solid: a.solid || solid_only(),
+            ..a
         }),
     }
 }
@@ -71,10 +69,29 @@ pub fn create_panel(
     material: &MaterialParams,
     legacy: GlassParams,
 ) -> Result<GlassPanel> {
-    if !material.validate() {
+    let accent = appearance().map_or(nacre_core::settings::ACCENTS[0], |a| a.accent);
+    preview_panel(
+        comp,
+        parent,
+        Appearance {
+            material: *material,
+            accent,
+            solid: solid_only(),
+        },
+        legacy,
+    )
+}
+
+pub fn preview_panel(
+    comp: &Compositor,
+    parent: &ContainerVisual,
+    sample: Appearance,
+    legacy: GlassParams,
+) -> Result<GlassPanel> {
+    if !sample.material.validate() {
         return Err(Error::from_hresult(E_INVALIDARG));
     }
-    GlassPanel::build(comp, parent, legacy, false, Some(*material))
+    GlassPanel::build(comp, parent, legacy, false, Some(sample))
 }
 
 impl Appearance {
@@ -147,6 +164,25 @@ mod tests {
     use super::*;
     use windows_core::Interface;
 
+    #[test]
+    fn preview_uses_draft_accent_without_changing_session() {
+        let current = Appearance {
+            material: Style::Glow.preset(),
+            accent: [255, 0, 0],
+            solid: false,
+        };
+        let pending = Appearance {
+            material: Style::FrostedPastel.preset(),
+            accent: [0, 0, 255],
+            solid: false,
+        };
+        configure(Some(current), false);
+        assert_eq!(resolve(Some(pending)).unwrap().accent, pending.accent);
+        assert_eq!(appearance().unwrap().material, current.material);
+        configure(None, true);
+        assert!(resolve(Some(pending)).unwrap().solid);
+        configure(None, false);
+    }
     #[test]
     fn rendered_presets_meet_contrast_for_all_accents() {
         for style in [

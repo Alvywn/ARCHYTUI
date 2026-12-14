@@ -76,7 +76,7 @@ pub struct PanelState {
     legacy: Cell<GlassParams>,
     detail: bool,
     hidden: Cell<bool>,
-    material_override: Option<nacre_core::material::MaterialParams>,
+    material_override: Option<crate::material::Appearance>,
     heading: std::cell::RefCell<Option<windows::UI::Composition::LayerVisual>>,
     requested: Cell<Tier>,
     scale: Cell<f32>,
@@ -116,7 +116,7 @@ impl GlassPanel {
         parent: &ContainerVisual,
         p: GlassParams,
         detail: bool,
-        material_override: Option<nacre_core::material::MaterialParams>,
+        material_override: Option<crate::material::Appearance>,
     ) -> Result<GlassPanel> {
         let legacy = p;
         let appearance = crate::material::resolve(material_override);

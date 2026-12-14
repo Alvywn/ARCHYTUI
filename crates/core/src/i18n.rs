@@ -23,6 +23,21 @@ impl Lang {
 
 
 const EN: &[(&str, &str)] = &[
+    ("Gaya material", "Material style"),
+    ("Frosted Pastel", "Frosted Pastel"),
+    ("Acrylic Tebal", "Thick Acrylic"),
+    ("Glow (Neon)", "Glow (Neon)"),
+    ("Pixel (8-bit)", "Pixel (8-bit)"),
+    ("Mode aman memakai Kaca bawaan.", "Safe mode uses the default Glass style."),
+    ("Tema impor: {count} nilai tampilan akan berubah.", "Imported theme: {count} appearance settings will change."),
+    ("Pratinjau", "Preview"),
+    ("Terapkan", "Apply"),
+    ("Perubahan tertunda", "Pending changes"),
+    ("Gaya bawaan", "Default style"),
+    ("Kembali ke bawaan", "Restore default"),
+    ("Pratinjau tidak tersedia.", "Preview unavailable."),
+    ("Warna disesuaikan agar kontras terbaca.", "Colors adjusted for readable contrast."),
+
     ("Keluarkan item ke desktop", "Move item to desktop"),
     ("Folder baru", "New folder"),
     ("Buat folder dari ubin lain", "Create folder from another tile"),

@@ -359,6 +359,29 @@ pub fn theme_settings(settings: &Settings) -> Result<BTreeMap<String, String>, B
 pub fn overlay_theme_settings(current_text: &str, settings: &Settings) -> Result<String, BundleError> {
     let mut replacements = theme_settings(settings)?;
     replacements.insert("material_style".into(), settings.material.setting_value());
+    Ok(overlay_pairs(current_text, replacements))
+}
+
+pub fn overlay_material(
+    current_text: &str,
+    material: crate::material::MaterialParams,
+    accent: u8,
+) -> Result<String, BundleError> {
+    if !material.validate()
+        || (accent != crate::settings::ACCENT_MULTI && usize::from(accent) >= crate::settings::ACCENTS.len())
+    {
+        return Err(BundleError::InvalidTheme);
+    }
+    Ok(overlay_pairs(
+        current_text,
+        BTreeMap::from([
+            ("material_style".into(), material.setting_value()),
+            ("accent".into(), accent.to_string()),
+        ]),
+    ))
+}
+
+fn overlay_pairs(current_text: &str, replacements: BTreeMap<String, String>) -> String {
     let mut seen = HashSet::new();
     let mut lines = Vec::new();
     for line in current_text.lines() {
@@ -366,6 +389,7 @@ pub fn overlay_theme_settings(current_text: &str, settings: &Settings) -> Result
             lines.push(line.to_string());
             continue;
         };
+        let key = key.trim();
         if let Some(value) = replacements.get(key) {
             if seen.insert(key.to_string()) {
                 lines.push(format!("{key}={value}"));
@@ -379,7 +403,7 @@ pub fn overlay_theme_settings(current_text: &str, settings: &Settings) -> Result
             lines.push(format!("{key}={value}"));
         }
     }
-    Ok(format!("{}\n", lines.join("\n")))
+    format!("{}\n", lines.join("\n"))
 }
 
 pub fn encode_theme_bundle(settings: &Settings) -> Result<Vec<u8>, BundleError> {
@@ -1291,6 +1315,20 @@ mod tests {
             plan_theme_import(&bundle, &Settings::default()).unwrap_err(),
             BundleError::DuplicateKey
         );
+    }
+
+    #[test]
+    fn material_apply_preserves_other_settings_and_can_restore_system_accent() {
+        let input = "  accent =2\naccent=5\nmaterial_style=glow\ngame_mode=true\nunknown=keep\n";
+        let pixel = crate::material::Style::Pixel.preset();
+        let output = overlay_material(input, pixel, crate::settings::ACCENT_MULTI).unwrap();
+        let parsed = Settings::parse(&output);
+        assert_eq!(parsed.material, pixel);
+        assert_eq!(parsed.accent, crate::settings::ACCENT_MULTI);
+        assert!(parsed.game_mode);
+        assert!(output.contains("unknown=keep"));
+        assert_eq!(output.matches("accent=").count(), 1);
+        assert!(overlay_material(input, pixel, 22).is_err());
     }
 
     #[test]

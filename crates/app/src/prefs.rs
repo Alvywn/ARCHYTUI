@@ -19,6 +19,10 @@ fn file() -> std::path::PathBuf {
 
 static SAFE: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
 
+pub fn safe_mode() -> bool {
+    SAFE.load(std::sync::atomic::Ordering::Relaxed)
+}
+
 pub fn refresh_material(suspended: bool) {
     use nacre_core::material::Style;
     let material = get().material;
@@ -186,7 +190,10 @@ fn note_missing(src: &'static str) {
 }
 
 pub fn accent() -> [u8; 3] {
-    let a = get().accent;
+    resolve_accent(get().accent)
+}
+
+pub fn resolve_accent(a: u8) -> [u8; 3] {
     if a == settings::ACCENT_MULTI {
         return nacre_platform::sys::accent_color().unwrap_or(settings::ACCENTS[0]);
     }

@@ -1,3 +1,6 @@
+mod material;
+use material::Draft;
+use nacre_core::material::Style as SurfaceStyle;
 use crate::popup::Popup;
 use crate::prefs::{self, Role, WM_PREFS};
 use nacre_core::hud::slider;
@@ -180,6 +183,10 @@ enum Action {
     RecoveryOpenFolder,
     SettingsExport,
     SettingsImport,
+    PreviewStyle(SurfaceStyle),
+    ApplyStyle,
+    DefaultStyle,
+    CancelStyle,
     ThemeExport,
     ThemeImport,
     ThemeReset,
@@ -202,6 +209,7 @@ struct Region {
 }
 
 enum RowDef {
+    MaterialPreview,
     Toggle(&'static str, bool, Action),
     Seg(&'static str, Vec<(&'static str, Action)>, usize),
     Slider(&'static str, u8, u8),
@@ -240,6 +248,7 @@ fn row_label(r: &RowDef) -> &'static str {
         | RowDef::Swatches(l, ..)
         | RowDef::Thumbs(l, ..)
         | RowDef::Text(l, ..) => l,
+        RowDef::MaterialPreview => prefs::tr("Gaya material"),
         RowDef::Note(..) => "",
         RowDef::Radios(..) => "",
     }
@@ -266,6 +275,8 @@ fn monitor_label() -> String {
 }
 
 struct Win {
+    draft: Option<Draft>,
+    sample_panel: Option<nacre_ui::glass::GlassPanel>,
     popup: Popup,
     gfx: Gfx,
     comp: Compositor,
@@ -343,6 +354,7 @@ fn create(comp: &Compositor) -> windows_core::Result<()> {
     let _ = popup.panel.set_tier(tier);
     let _ = popup.panel.set_radius(24.0 * dpi);
     let mut win = Box::new(Win {
+        draft:None, sample_panel:None,
         popup,
         gfx,
         comp: comp.clone(),
@@ -642,6 +654,7 @@ impl Win {
             self.history.push(t);
             self.hpos = self.history.len() - 1;
         }
+        if self.tab != t { self.draft=None; }
         self.tab = t;
         self.scroll = 0.0;
         self.render();
@@ -737,6 +750,7 @@ impl Win {
 
     fn row_height(r: &RowDef) -> f32 {
         match r {
+            RowDef::MaterialPreview => 80.0,
             RowDef::Slider(..) => 50.0,
             RowDef::Thumbs(..) => 96.0,
             RowDef::Radios(..) => 34.0,
@@ -782,6 +796,7 @@ impl Win {
             }
             let (lx, rx) = (x0 + 16.0 * d, x0 + cw - 16.0 * d);
             match r {
+                RowDef::MaterialPreview => self.draw_material_preview(c,lx,y,rx-lx,rh),
                 RowDef::Toggle(label, on, act) => {
                     self.text(
                         c,
@@ -1751,13 +1766,7 @@ impl Win {
                     IconStyle::Clear => 2,
                     IconStyle::Tinted => 3,
                 };
-                let accent_idx = if s.accent == nacre_core::settings::ACCENT_MULTI {
-                    0
-                } else {
-                    s.accent as usize + 1
-                };
                 let mut theme = vec![
-                    RowDef::Swatches(prefs::tr("Warna"), accent_idx),
                     RowDef::Thumbs(
                         prefs::tr("Gaya ikon & widget"),
                         vec![
@@ -1824,6 +1833,7 @@ impl Win {
                     _ => 2,
                 };
                 vec![
+                    (Some(prefs::tr("Gaya material")), self.material_rows()),
                     (
                         None,
                         vec![RowDef::Seg(
@@ -2078,6 +2088,7 @@ impl Win {
         if let Ok(k) = content.Children() {
             let _ = k.RemoveAll();
         }
+        self.sample_panel=None;
         self.regions.clear();
         let d = self.dpi;
         let look = prefs::look(Role::Themed);
@@ -2935,8 +2946,20 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::SettingsExport) => crate::settings_bundle::export(hwnd),
                 Some(Action::SettingsImport) => crate::settings_bundle::import(hwnd),
                 Some(Action::ThemeExport) => crate::appearance_bundle::export_theme(hwnd),
-                Some(Action::ThemeImport) => crate::appearance_bundle::import_theme(hwnd),
-                Some(Action::ThemeReset) => crate::appearance_bundle::reset_theme(hwnd),
+                Some(Action::ThemeImport) => {
+                    if let Some((bytes,plan))=crate::appearance_bundle::read_theme(hwnd) {
+                        with_win(|w|{w.draft=Some(Draft::Import{bytes,plan:Box::new(plan)});w.scroll=0.;w.render();});
+                    }
+                }
+                Some(Action::PreviewStyle(style)) => {with_win(|w|w.select_material(Some(style),None));}
+                Some(Action::DefaultStyle) => {with_win(|w|w.select_material(Some(SurfaceStyle::Glass),None));}
+                Some(Action::ApplyStyle) => material::apply(hwnd),
+                Some(Action::CancelStyle) => {with_win(|w|{w.draft=None;w.render();});}
+                Some(Action::ThemeReset) => {
+                    if crate::appearance_bundle::reset_theme(hwnd) {
+                        with_win(|w| { w.draft = None; w.render(); });
+                    }
+                }
                 Some(Action::IconpackExport) => crate::appearance_bundle::export_iconpack(hwnd),
                 Some(Action::IconpackImport) => crate::appearance_bundle::import_iconpack(hwnd),
                 Some(Action::RecoveryReset) => {
@@ -3091,7 +3114,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                 Some(Action::StageRight(r)) => prefs::update(|s| s.stage_right = r),
                 Some(Action::StageIcons(m)) => prefs::update(|s| s.stage_icons = m),
                 Some(Action::MacKeys) => prefs::update(|s| s.mac_shortcuts = !s.mac_shortcuts),
-                Some(Action::Accent(i)) => prefs::update(|s| s.accent = i),
+                Some(Action::Accent(i)) => {with_win(|w|w.select_material(None,Some(i)));}
                 Some(Action::IconStyle(m)) => prefs::update(|s| {
                     s.icon_style = match m {
                         0 => nacre_core::settings::IconStyle::Default,

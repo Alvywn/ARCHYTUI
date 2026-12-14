@@ -111,6 +111,8 @@ It is one small native program: no Electron, no web view, no background services
 
 ## 🧩 Modular: turn off what you don’t want
 
+**Material styles.** Open **Settings → Appearance → Material style** to preview Glass, Frosted Pastel, Thick Acrylic, Glow (Neon), or Pixel with a separate accent palette. Select **Apply** to save. **Restore default** previews Glass and keeps the palette. The preview flags automatic contrast corrections. Importing a theme opens a preview before confirmation. Older themes open as Glass.
+
 Every part of ARCHYT is independent. Keep only the pieces you like:
 
 | Part | Where to turn it off |
@@ -488,6 +490,8 @@ An enabled global Game Mode hotkey reserves its combination in Windows and consu
 | Average ARCHYT CPU (%) | — | — |
 
 **Desktop tile limits.** A profile holds up to 60 tiles and each folder holds up to 30 applications. Win+D visibility depends on the Windows Shell and the desktop window order. To add the first tile from Explorer, choose **Add tile → Drag from Explorer** and drop a local EXE or shortcut onto the temporary window. Existing tiles also accept drops. Imported and dropped applications ask for confirmation on first launch. Settings exports with tiles can include absolute paths and user names.
+
+**Material rendering limitations.** Transparency, blur and glow costs depend on the GPU, driver, number of visible surfaces and other desktop activity. High Contrast or reduced transparency selects a solid fallback and preserves the saved choice. Safe mode uses the default Glass rendering path. Native Windows dialogs use system styling. See the [material inventory and measured CPU/GPU samples](docs/STYLE-INVENTORY.md).
 
 **Known limitations**: Enhanced LRC parsing accepts strictly ordered word timestamps; line-level files can use the optional character-weighted estimate, which is heuristic. Local `.lrc` files are limited to 1 MiB; no second online lyrics provider is enabled because its display rights and terms were not clear enough. theme sharing covers the curated settings listed in [`THEME-INVENTORY.md`](docs/THEME-INVENTORY.md); fonts and external image paths are not included. Icon packs support only the built-in alias allowlist, PNG files up to 256 KiB each, and bundle-size limits. Network Monitor sums active interface counters and may include overlapping virtual adapters. Calendar events have no recurrence or ICS import. Weather depends on Open-Meteo availability, is limited to non-commercial use, and coordinates must be entered manually; the in-memory cache resets when ARCHYT exits. Notes are saved as plain text. Saved window layouts and configured script/program actions are not implemented yet; URL entry is limited to Quick Search typed URLs. Automatic update installation requires a signed `SHA256SUMS.txt` release manifest; releases built without `ARCHYT_UPDATE_SIGNING_KEY` only notify and link to the release page. Scene cards can be dragged onto the stage on a single monitor; Focus, Hotspot,
 Nearby Sharing and Airplane mode open the matching Windows Settings page (medium and large Quick Panel cards label this

@@ -73,15 +73,41 @@ fn open_bundle(owner: HWND, title: &'static str) -> Option<Vec<u8>> {
     }
 }
 
-fn write_settings(settings: nacre_core::settings::Settings) -> std::io::Result<()> {
-    let path = crate::paths::config_dir().join("settings.cfg");
-    let current = fs::read_to_string(&path).unwrap_or_else(|_| crate::prefs::get().serialize());
-    let text = bundle::overlay_theme_settings(&current, &settings)
-        .map_err(|error| std::io::Error::new(std::io::ErrorKind::InvalidData, error))?;
-    let files = BTreeMap::from([("settings.cfg".to_string(), text)]);
-    crate::settings_bundle::apply_files(&files)?;
+fn save_appearance(
+    settings: nacre_core::settings::Settings,
+    overlay: impl FnOnce(&str) -> Result<String, BundleError>,
+) -> std::io::Result<()> {
+    let current = match fs::read_to_string(crate::paths::config_dir().join("settings.cfg")) {
+        Ok(text) => text,
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => crate::prefs::get().serialize(),
+        Err(e) => return Err(e),
+    };
+    let text = overlay(&current).map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
+    crate::settings_bundle::apply_files(&BTreeMap::from([("settings.cfg".into(), text)]))?;
     crate::prefs::replace_imported(settings);
     Ok(())
+}
+
+fn write_settings(settings: nacre_core::settings::Settings) -> std::io::Result<()> {
+    save_appearance(settings, |disk| bundle::overlay_theme_settings(disk, &settings))
+}
+
+pub fn apply_material(owner: HWND, material: nacre_core::material::MaterialParams, accent: u8) -> bool {
+    let settings = nacre_core::settings::Settings {
+        material,
+        accent,
+        ..crate::prefs::get()
+    };
+    if let Err(error) = save_appearance(settings, |disk| bundle::overlay_material(disk, material, accent)) {
+        message(
+            owner,
+            "ARCHYT",
+            &text_error("Tema gagal diterapkan: {error}", error),
+            MB_OK | MB_ICONERROR,
+        );
+        return false;
+    }
+    true
 }
 
 fn unique_path(directory: &Path, stem: &str, extension: &str) -> PathBuf {
@@ -129,14 +155,15 @@ pub fn export_theme(owner: HWND) {
     }
 }
 
-pub fn import_theme(owner: HWND) {
-    let Some(bytes) = open_bundle(owner, "Impor tema ARCHYT") else {
-        return;
-    };
-    let plan = match bundle::parse_bundle(&bytes)
-        .and_then(|parsed| bundle::plan_theme_import(&parsed, &crate::prefs::get()))
-    {
-        Ok(plan) => plan,
+pub fn read_theme(owner: HWND) -> Option<(Vec<u8>, bundle::ThemePlan)> {
+    let bytes = open_bundle(owner, "Impor tema ARCHYT")?;
+    let plan = theme_plan(owner, &bytes)?;
+    Some((bytes, plan))
+}
+
+fn theme_plan(owner: HWND, bytes: &[u8]) -> Option<bundle::ThemePlan> {
+    match bundle::parse_bundle(bytes).and_then(|b| bundle::plan_theme_import(&b, &crate::prefs::get())) {
+        Ok(plan) => Some(plan),
         Err(error) => {
             message(
                 owner,
@@ -144,9 +171,13 @@ pub fn import_theme(owner: HWND) {
                 &text_error("Tema ditolak: {error}", error),
                 MB_OK | MB_ICONERROR,
             );
-            return;
+            None
         }
-    };
+    }
+}
+
+pub fn apply_theme(owner:HWND,bytes:&[u8])->bool {
+    let Some(plan)=theme_plan(owner,bytes) else {return false};
     let s = plan.settings;
     let preview = crate::prefs::tr("Pratinjau tema: {count} nilai tampilan akan berubah. Mode {theme}, aksen {accent}, material Deck/Visor {dock_material}/{notch_material}, blur {blur}, transparansi {transparency}. Pengaturan aksesibilitas, fitur, jaringan, dan perangkat tetap lokal. Terapkan tema ini?")
         .replace("{count}", &plan.changed_settings.to_string())
@@ -163,9 +194,9 @@ pub fn import_theme(owner: HWND) {
         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
     ) != IDYES
     {
-        return;
+        return false;
     }
-    let archive = match store_theme(&bytes) {
+    let archive = match store_theme(bytes) {
         Ok(path) => path,
         Err(error) => {
             message(
@@ -174,10 +205,16 @@ pub fn import_theme(owner: HWND) {
                 &text_error("Tema tidak dapat disimpan: {error}", error),
                 MB_OK | MB_ICONERROR,
             );
-            return;
+            return false;
         }
     };
-    if let Err(error) = write_settings(plan.settings) {
+    // The dialog pumps Windows messages. Merge against current preferences again
+    // so an unrelated local update during confirmation is preserved.
+    let Some(current_plan)=theme_plan(owner,bytes) else {
+        let _=fs::remove_file(archive);
+        return false;
+    };
+    if let Err(error) = write_settings(current_plan.settings) {
         let _ = fs::remove_file(archive);
         log::line("appearance-bundle", &format!("impor tema gagal: {error}"));
         message(
@@ -186,7 +223,7 @@ pub fn import_theme(owner: HWND) {
             &text_error("Tema gagal diterapkan: {error}", error),
             MB_OK | MB_ICONERROR,
         );
-        return;
+        return false;
     }
     message(
         owner,
@@ -194,9 +231,10 @@ pub fn import_theme(owner: HWND) {
         crate::prefs::tr("Tema diterapkan dan disimpan di folder themes."),
         MB_OK | MB_ICONINFORMATION,
     );
+    true
 }
 
-pub fn reset_theme(owner: HWND) {
+pub fn reset_theme(owner: HWND) -> bool {
     let plan = bundle::reset_theme(&crate::prefs::get());
     let body = crate::prefs::tr("Kembalikan {count} pengaturan tampilan ke bawaan ARCHYT? Preferensi aksesibilitas, perangkat, dan fitur tetap seperti sekarang.")
         .replace("{count}", &plan.changed_settings.to_string());
@@ -207,7 +245,7 @@ pub fn reset_theme(owner: HWND) {
         MB_YESNO | MB_ICONWARNING | MB_DEFBUTTON2,
     ) != IDYES
     {
-        return;
+        return false;
     }
     if let Err(error) = write_settings(plan.settings) {
         log::line("appearance-bundle", &format!("reset tema gagal: {error}"));
@@ -217,6 +255,7 @@ pub fn reset_theme(owner: HWND) {
             &text_error("Tema gagal direset: {error}", error),
             MB_OK | MB_ICONERROR,
         );
+        false
     } else {
         message(
             owner,
@@ -224,6 +263,7 @@ pub fn reset_theme(owner: HWND) {
             crate::prefs::tr("Tampilan dikembalikan ke bawaan."),
             MB_OK | MB_ICONINFORMATION,
         );
+        true
     }
 }
 

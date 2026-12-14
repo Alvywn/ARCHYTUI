@@ -82,7 +82,7 @@ CPU adalah selisih waktu prosesor dibagi waktu nyata dan jumlah prosesor logis. 
 
 ## Gaya yang tersedia sampai Langkah 5
 
-Untuk mencoba satu gaya, ubah nilai `material_style` di `settings.cfg`, lalu mulai ulang ARCHYT. Pilih `frosted_pastel`, `acrylic_thick`, `glow`, `pixel`, atau `glass`. Palet aksen tetap dapat dipilih terpisah. Tema lama memilih Kaca secara otomatis. Pilihan visual di Settings dijadwalkan pada Langkah 7.
+Untuk mencoba satu gaya, ubah nilai `material_style` di `settings.cfg`, lalu mulai ulang ARCHYT. Pilih `frosted_pastel`, `acrylic_thick`, `glow`, `pixel`, atau `glass`. Palet aksen tetap dapat dipilih terpisah. Tema lama memilih Kaca secara otomatis. Pilihan visual tersedia di Settings → Tampilan → Gaya material.
 
 | Langkah | Hasil | Tes workspace (lulus / diabaikan) |
 | --- | --- | --- |
@@ -127,3 +127,23 @@ Untuk uji visual, buka Start, Quick Panel, Rail, Visor, Deck dan folder ubin, pi
 Verifikasi otomatis Langkah 6: `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets` dan `cargo build --release` berhasil. Ada 359 tes lulus dan 4 diabaikan pada suite standar. Dua tes Composition dijalankan terpisah dan lulus. Tes memeriksa brush nine-grid, ukuran inset fisik dan posisi sprite setelah pergantian gaya. Pemeriksaan biner dengan kriteria privasi skrip installer juga lulus untuk ARCHYT dan guard.
 
 Pengukuran idle Pixel memakai build release, profil sementara, 60 folder kosong, tanpa popup terbuka, Deck, Visor atau HUD. Region host berisi 60 persegi saat pengukuran dimulai dan berakhir. Dari 60 sampel counter berinterval satu detik, CPU ARCHYT ternormalisasi adalah 0,026%, GPU ARCHYT 0,003%, dan GPU DWM 0,052%. GPU dihitung sebagai rata-rata engine tersibuk per PID per sampel. Angka ini khusus skenario desktop idle tersebut.
+
+## Langkah 7 - Pengaturan dan pertukaran tema
+
+Halaman Tampilan menggambar contoh dengan renderer panel, warna aksen dan font pilihan. Memilih gaya, palet, atau Kembali ke bawaan hanya mengubah pratinjau sampai Terapkan ditekan. Batal, menutup Settings, atau berpindah halaman membuang pilihan tertunda. Ekspor membaca setelan yang sudah diterapkan. Impor memvalidasi seluruh bundel, menampilkan contoh dan jumlah perubahan, lalu meminta konfirmasi sebelum menulis. Dalam mode aman, Settings menampilkan nama gaya yang dipilih dan mempertahankan rendering Kaca. Dialog native dan telinga/bayangan luar Visor tetap memakai jalur khususnya.
+
+### Verifikasi otomatis Langkah 7
+
+- `cargo check`, `cargo check --workspace`, `cargo test --workspace`, `cargo clippy --workspace --all-targets`, dan `cargo build --release`. Suite workspace mencatat 361 lulus dan 4 diabaikan. Dua tes Composition dijalankan terpisah dan lulus.
+- Pemeriksaan privasi dengan kriteria skrip installer lulus untuk kedua biner release, ARCHYT dan guard.
+- Uji Settings dengan profil sementara memilih Pixel dan aksen, membatalkan, menerapkan, lalu memulihkan Kaca. Pemeriksaan membaca kembali `settings.cfg` untuk memverifikasi saat penulisan, palet yang dipertahankan dan kelangsungan kunci lokal di luar skema.
+- Tes core dan renderer mencakup tema lama, perjalanan ekspor/impor dengan parameter, nilai rusak, penjepitan ekstrem, perhitungan kontras, dan pemisahan aksen pratinjau dari sesi aktif. Dialog pemilih berkas serta hasil visual semua permukaan tercakup dalam daftar manual di bawah.
+
+### Checklist uji manual akhir
+
+- [ ] Bandingkan Kaca pengguna lama dengan build sebelum perubahan di Rail, Visor, Deck, Quick Panel, Start, Quick Search, menu, Settings, HUD, widget, switcher/Overview, ubin, dan panel folder. Ulangi di semua permukaan untuk keempat gaya tambahan.
+- [ ] Coba tiap gaya dengan palet berbeda di dua monitor pada 100%, 125%, dan 150%. Periksa tepi, teks, ikon, dan peringatan kontras di wallpaper terang dan gelap.
+- [ ] Uji pilih, batal, terapkan, kembali ke bawaan, mulai ulang, lalu ekspor/impor. Coba tema lama, versi material asing, NaN, infinity, nilai ekstrem, URL, dan font asing. Periksa setelan opt-in lokal.
+- [ ] Aktifkan High Contrast, kurangi transparansi dan mode aman secara bergantian. Periksa Solid/Kaca dan pemulihan pilihan pengguna.
+- [ ] Ganti gaya 50 kali sambil mengamati memori/handle, ukur CPU/GPU idle dengan 60 ubin, dan buka folder penuh. Catat perangkat, panel terlihat, durasi, serta jumlah sampel.
+- [ ] Masuk/keluar Mode Game, sembunyikan/tampilkan popup, lalu hentikan proses ARCHYT saat gaya aktif dan mulai ulang. Periksa fokus, hook klik luar, taskbar, widget, ubin, dan pemulihan gaya.
