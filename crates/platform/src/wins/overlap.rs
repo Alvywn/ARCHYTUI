@@ -11,11 +11,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
 };
 use crate::monitor;
 
-#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Overlap {
-    pub overlapped: bool,
-    pub fullscreen: bool,
-}
+pub use nacre_core::visibility::overlap::Overlap;
+use nacre_core::visibility::overlap::evaluate_frame;
 
 #[derive(Clone, Debug, Default)]
 pub struct WindowSnapshot {
@@ -142,10 +139,6 @@ fn eval_window_diagnostic(
             return None;
         }
         let r = frame_rect(h)?;
-        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-        if !bounds.contains((cx, cy)) {
-            return None;
-        }
         let is_zoomed = IsZoomed(h).as_bool();
         let style = GetWindowLongW(h, GWL_STYLE) as u32;
         let has_caption = style & WS_CAPTION.0 != 0;
@@ -154,18 +147,9 @@ fn eval_window_diagnostic(
             frame, bounds, work, is_zoomed, has_caption,
             r.bottom > dock.1 && r.top < dock.3 && r.right > dock.0 && r.left < dock.2,
         );
-        let covers = r.left <= bounds.left
-            && r.top <= bounds.top
-            && r.right >= bounds.right
-            && r.bottom >= bounds.bottom;
-        let captioned_max = is_zoomed && has_caption;
-        let fullscreen = covers && !captioned_max;
-        let hit = r.bottom > dock.1 && r.top < dock.3 && r.right > dock.0 && r.left < dock.2;
-        let result = if fullscreen || is_zoomed {
-            Overlap { overlapped: true, fullscreen }
-        } else {
-            Overlap { overlapped: hit, fullscreen: false }
-        };
+        let result = evaluate_frame(frame, bounds, dock, is_zoomed, has_caption)?;
+        let fullscreen = result.fullscreen;
+        let hit = result.overlapped;
         let reason = if fullscreen {
             "frame covers rcMonitor and is not a captioned maximized window".to_string()
         } else if is_zoomed {
@@ -276,28 +260,10 @@ fn eval_window(
             return None;
         }
         let r = frame_rect(h)?;
-        let (cx, cy) = ((r.left + r.right) / 2, (r.top + r.bottom) / 2);
-        if !bounds.contains((cx, cy)) {
-            return None;
-        }
-        let covers = r.left <= bounds.left
-            && r.top <= bounds.top
-            && r.right >= bounds.right
-            && r.bottom >= bounds.bottom;
-        let captioned_max =
-            IsZoomed(h).as_bool() && (GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0) != 0;
-        let fullscreen = covers && !captioned_max;
-        if fullscreen || IsZoomed(h).as_bool() {
-            return Some(Overlap {
-                overlapped: true,
-                fullscreen,
-            });
-        }
-        let hit = r.bottom > dock.1 && r.top < dock.3 && r.right > dock.0 && r.left < dock.2;
-        Some(Overlap {
-            overlapped: hit,
-            fullscreen: false,
-        })
+        let frame = MonitorRect { left: r.left, top: r.top, right: r.right, bottom: r.bottom };
+        let zoomed = IsZoomed(h).as_bool();
+        let caption = zoomed && GetWindowLongW(h, GWL_STYLE) as u32 & WS_CAPTION.0 != 0;
+        evaluate_frame(frame, bounds, dock, zoomed, caption)
     }
 }
 

@@ -54,3 +54,13 @@ Keluar dari instance lama, lalu jalankan `archyt.exe --debug-perf`. Baca baris `
 | Deck / Rail / Visor | | | | |
 
 H1 memiliki jalur sinkron yang terkonfirmasi dalam kode; kontribusinya terhadap keluhan belum diukur. H2 berlaku untuk jendela biasa dengan pengecualian kebijakan di atas. H3 dan H4 masih memerlukan korelasi dari sesi reproduksi. Tidak ada perubahan penjadwalan tracker, kebijakan hide/show, pemuatan ikon, atau aksi klik pada langkah ini.
+
+
+## Langkah 2 - perubahan untuk uji pembanding
+
+Gunakan commit diagnostik `459ada4` sebagai pembanding. Tabel inventaris di atas merekam jalur sebelum perbaikan. Jalankan skenario yang sama di kedua build dengan konfigurasi, monitor, metode input, dan flag log yang sama.
+
+- **Start** (`ec15dbe`). Menu dapat tampil saat satu worker menyiapkan daftar aplikasi tray dan bitmap ikon yang belum ada di cache. Tombol aplikasi dan pencarian memakai daftar yang sudah tersedia. Ikon sementara memakai glyph, lalu worker mengirim satu pemberitahuan per batch. Surface Composition tetap dibuat di UI. Guard pekerjaan latar mencegah enumerasi proses bersamaan dengan Mode Game aktif. Waktu `tray_us` dan `icons_us` pada `first_show` hanya mencakup pekerjaan UI sebelum tampil. Durasi penyelesaian worker terpisah dari angka tersebut.
+- **Mode Pintar**. Event tracker yang sudah ada menjadwalkan satu pemeriksaan geometri setelah 40 ms. Event berikutnya membiarkan tenggat pertama berjalan. Pemeriksaan pengaman setiap 1 detik mengambil foreground aktual, lalu memeriksa geometri bar yang mengaktifkan mode Pintar. Ketika foreground milik ARCHYT, evaluasi memakai foreground eksternal tersimpan. Pemeriksaan Deck ini tidak membangun ulang daftar aplikasi. Safe-mode melewati penjadwalan tambahan dan Mode Game menjedanya.
+- **Geometri**. Unit test menjalankan fungsi yang dipakai oleh evaluator produksi dan diagnostik. Kasus mencakup frame kustom dengan dan tanpa irisan, maximized bercaption, fullscreen, dan Deck berpindah antara monitor berkoordinat negatif dan positif.
+- **Uji manual tambahan**. Buka Start untuk pertama kali lalu langsung ketik pencarian, tutup dan buka lagi selama ikon masuk. Pastikan pilihan tetap benar. Saat kursor berpindah monitor, ulangi maximize tanpa menggerakkan kursor lebih lanjut. Periksa jejak geometry dan hide-start pada monitor tujuan. Tabel pengukuran di atas belum diisi.

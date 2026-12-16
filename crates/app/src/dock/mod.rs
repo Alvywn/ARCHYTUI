@@ -304,6 +304,11 @@ pub fn start_anchor() -> Option<(i32, i32, f32)> {
 }
 
 
+pub fn reconcile_overlap() {
+    let h = DOCK_HWND.load(Ordering::Relaxed);
+    if h != 0 { with_dock(HWND(h as *mut _), |dock| dock.check_overlap(false)); }
+}
+
 pub fn pause_for_game() {
     let h = DOCK_HWND.load(Ordering::Relaxed);
     if h == 0 { return; }
@@ -895,6 +900,7 @@ impl Dock {
 
     fn update_visibility(&mut self) {
         if crate::gamemode::is_active() { return; }
+        crate::smart_watch::subscribe(crate::smart_watch::DECK, !self.off && self.opts.mode == Mode::AutoHide);
         let inputs = Inputs {
             overlapped: self.overlap.overlapped,
             interacting: self.interacting(),
@@ -948,8 +954,13 @@ impl Dock {
             self.signature = sig;
             self.rebuild();
         }
+        self.check_overlap(true);
+    }
+
+    fn check_overlap(&mut self, refresh_visibility: bool) {
+        let previous = self.overlap;
         self.overlap = overlap::evaluate_on(
-            tracker::external_foreground(),
+            crate::smart_watch::foreground(self.opts.mode == Mode::AutoHide),
             std::process::id(),
             self.card_screen_rect(),
             self.screen_rect,
@@ -958,7 +969,7 @@ impl Dock {
         if self.overlap.fullscreen && crate::prefs::get().above_fullscreen {
             self.overlap.fullscreen = false;
         }
-        self.update_visibility();
+        if refresh_visibility || previous != self.overlap { self.update_visibility(); }
     }
 
     fn rebuild(&mut self) {
@@ -2406,7 +2417,10 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_NCDESTROY { crate::perf::forget(hwnd); }
+    if msg == WM_NCDESTROY {
+        crate::perf::forget(hwnd);
+        crate::smart_watch::subscribe(crate::smart_watch::DECK, false);
+    }
     let _dispatch = crate::perf::dispatch("NacreDock", msg);
     if log::smart_diagnostics_enabled()
         && nacre_platform::shell::appbar::is_callback_message(msg)

@@ -39,6 +39,7 @@ mod macshortcuts;
 mod single_instance;
 mod updates;
 mod smartdiag;
+mod smart_watch;
 mod perf;
 
 use nacre_core::visibility::policy::Mode;
@@ -139,6 +140,7 @@ fn register_game_components() {
     register("fx", fx::pause_for_game, fx::resume_after_game);
     register("z-order", topmost::pause_for_game, topmost::request_raise);
     register("clipboard", || nacre_platform::clipboard::set_suspended(true), || nacre_platform::clipboard::set_suspended(false));
+    register("smart visibility", smart_watch::pause, smart_watch::resume);
     register("window tracker", || nacre_platform::wins::tracker::set_suspended(true), || nacre_platform::wins::tracker::set_suspended(false));
     register("Explorer enforcer", || taskbar::set_enforcer_paused(true), || taskbar::set_enforcer_paused(false));
     register("WMI", || nacre_platform::gamemode::set_wmi_paused(true), || nacre_platform::gamemode::set_wmi_paused(false));
@@ -224,6 +226,7 @@ fn main() {
     };
 
     let Ok(main_hwnd) = mainwin::create() else { return };
+    smart_watch::init(!args.safe_mode);
     perf::init(main_hwnd, args.debug_perf);
     single_instance::listen(event, main_hwnd);
     mainwin::add_tray(main_hwnd);
@@ -353,6 +356,7 @@ fn main() {
             DispatchMessageW(&msg);
         }
     }
+    smart_watch::pause();
     perf::shutdown();
     gamemode::shutdown();
     desktop_tiles::shutdown();

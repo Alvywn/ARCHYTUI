@@ -310,6 +310,7 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::gamemode::WM_TOGGLE => {crate::gamemode::toggle();LRESULT(0)}
         WM_HOTKEY if crate::gamemode::owns_hotkey(wp.0) => {crate::gamemode::toggle();LRESULT(0)}
+        WM_TIMER if crate::smart_watch::on_timer(wp.0) => LRESULT(0),
         WM_TIMER if wp.0 == crate::perf::TIMER && crate::perf::enabled() => {
             crate::perf::heartbeat();
             LRESULT(0)

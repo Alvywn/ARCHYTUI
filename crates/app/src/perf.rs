@@ -239,7 +239,7 @@ pub fn evaluated(
     if !enabled() {
         return;
     }
-    let tracked = nacre_platform::wins::tracker::external_foreground();
+    let tracked = crate::smart_watch::foreground(true);
     let event = EVENT.get().filter(|e| e.hwnd == tracked);
     BARS.with_borrow_mut(|bars| {
         let bar = bars.entry(hwnd.0 as isize).or_insert(Bar {

@@ -209,6 +209,11 @@ pub fn game_busy() -> bool {
     h != 0 && with(HWND(h as *mut _), |notch| notch.send.is_some() || notch.seek_drag.is_some()).unwrap_or(false)
 }
 
+pub fn reconcile_overlap() {
+    let h = NOTCH_HWND.load(Ordering::Relaxed);
+    if h != 0 { with(HWND(h as *mut _), |notch| notch.check_overlap()); }
+}
+
 pub fn pause_for_game() {
     let h = NOTCH_HWND.load(Ordering::Relaxed);
     if h == 0 { return; }
@@ -1995,6 +2000,7 @@ impl Notch {
 
     fn update_visibility(&mut self) {
         if crate::gamemode::is_active() { return; }
+        crate::smart_watch::subscribe(crate::smart_watch::VISOR, !self.off && self.vis == Vis::AutoHide);
         let inputs = Inputs {
             overlapped: self.overlap.overlapped,
             interacting: self.interacting(),
@@ -2008,7 +2014,7 @@ impl Notch {
         crate::perf::decision("Visor", self.hwnd, self.vis == Vis::AutoHide, self.screen_rect, inputs, hide);
         if self.vis == Vis::AutoHide && log::smart_diagnostics_enabled() {
             let diag = overlap::evaluate_on_diagnostic(
-                tracker::external_foreground(),
+                crate::smart_watch::foreground(self.vis == Vis::AutoHide),
                 std::process::id(),
                 self.pill_screen_rect(),
                 self.screen_rect,
@@ -2190,7 +2196,8 @@ impl Notch {
         let dpi =
             unsafe { GetDpiForWindow(self.hwnd) }.max(96) as f32 / 96.0 * crate::prefs::ui_scale();
         let win = win_size(dpi, screen_w);
-        if win == self.win
+        if screen_rect == self.screen_rect
+            && win == self.win
             && screen_w == self.screen_w
             && screen_left == self.screen_left
             && screen_top == self.screen_top
@@ -2241,6 +2248,24 @@ impl Notch {
         self.transition(look);
     }
 
+    fn check_overlap(&mut self) {
+        let mut ov = overlap::evaluate_on(
+            crate::smart_watch::foreground(self.vis == Vis::AutoHide),
+            std::process::id(),
+            self.pill_screen_rect(),
+            self.screen_rect,
+        );
+        if self.vis == Vis::AutoHide { crate::perf::evaluated("Visor", self.hwnd, self.screen_rect, ov); }
+        if ov.fullscreen && crate::prefs::get().above_fullscreen {
+            ov.fullscreen = false;
+        }
+        if ov != self.overlap {
+            self.overlap = ov;
+            self.update_visibility();
+            self.sync_visualizer();
+        }
+    }
+
     fn on_timer(&mut self, id: usize) {
         if id != T_TICK {
             kill(self.hwnd, id);
@@ -2267,23 +2292,7 @@ impl Notch {
                 self.charging_fresh = false;
                 self.refresh();
             }
-            T_WINCHG => {
-                let mut ov = overlap::evaluate_on(
-                    tracker::external_foreground(),
-                    std::process::id(),
-                    self.pill_screen_rect(),
-                    self.screen_rect,
-                );
-                if self.vis == Vis::AutoHide { crate::perf::evaluated("Visor", self.hwnd, self.screen_rect, ov); }
-                if ov.fullscreen && crate::prefs::get().above_fullscreen {
-                    ov.fullscreen = false;
-                }
-                if ov != self.overlap {
-                    self.overlap = ov;
-                    self.update_visibility();
-                    self.sync_visualizer();
-                }
-            }
+            T_WINCHG => self.check_overlap(),
             T_RECONF => self.on_reconfigure(),
             T_EDGE => {
                 self.edge_armed = true;
@@ -2418,7 +2427,10 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_NCDESTROY { crate::perf::forget(hwnd); }
+    if msg == WM_NCDESTROY {
+        crate::perf::forget(hwnd);
+        crate::smart_watch::subscribe(crate::smart_watch::VISOR, false);
+    }
     let _dispatch = crate::perf::dispatch("ArchytNotch", msg);
     if log::smart_diagnostics_enabled()
         && nacre_platform::shell::appbar::is_callback_message(msg)

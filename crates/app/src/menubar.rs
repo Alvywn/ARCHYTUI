@@ -256,6 +256,10 @@ fn install_mouse_hook() {
     }
 }
 
+pub fn reconcile_overlap() {
+    with_bar(|bar| bar.check_overlap());
+}
+
 pub fn pause_for_game() {
     shutdown();
     CTL.with(|c| {
@@ -831,6 +835,7 @@ impl Bar {
 
     fn update_visibility(&mut self) {
         if crate::gamemode::is_active() { return; }
+        crate::smart_watch::subscribe(crate::smart_watch::RAIL, self.mode == Mode::AutoHide);
         let inputs = Inputs {
             overlapped: self.overlap.overlapped,
             interacting: self.interacting(),
@@ -843,7 +848,7 @@ impl Bar {
         crate::perf::decision("Rail", self.popup.hwnd, self.mode == Mode::AutoHide, self.screen_rect, inputs, hide);
         if self.mode == Mode::AutoHide && log::smart_diagnostics_enabled() {
             let diag = overlap::evaluate_on_diagnostic(
-                tracker::external_foreground(),
+                crate::smart_watch::foreground(self.mode == Mode::AutoHide),
                 std::process::id(),
                 (
                     self.screen_rect.left,
@@ -891,7 +896,7 @@ impl Bar {
 
     fn check_overlap(&mut self) {
         let mut ov = overlap::evaluate_on(
-            tracker::external_foreground(),
+            crate::smart_watch::foreground(self.mode == Mode::AutoHide),
             std::process::id(),
             (
                 self.screen_rect.left,
@@ -2223,7 +2228,10 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
-    if msg == WM_NCDESTROY { crate::perf::forget(hwnd); }
+    if msg == WM_NCDESTROY {
+        crate::perf::forget(hwnd);
+        crate::smart_watch::subscribe(crate::smart_watch::RAIL, false);
+    }
     let _dispatch = crate::perf::dispatch("ArchytMenuBar", msg);
     if log::smart_diagnostics_enabled()
         && nacre_platform::shell::appbar::is_callback_message(msg)
