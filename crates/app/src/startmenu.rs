@@ -30,6 +30,7 @@ const WM_APPS_READY: u32 = WM_APP + 156;
 const WM_WIN_TOGGLE: u32 = WM_APP + 157;
 const WM_WIN_HIDE: u32 = WM_APP + 158;
 const WM_HOOK_KEY: u32 = WM_APP + 159;
+const WM_CONTENT_READY: u32 = WM_APP + 160;
 const WM_MOUSELEAVE_START: u32 = 0x02A3;
 const COLS: usize = 4;
 const ROWS: usize = 3;
@@ -62,6 +63,11 @@ enum Hit {
     Shutdown,
 }
 
+struct Content {
+    tray: Option<Vec<TrayApp>>,
+    icons: Vec<(String, Option<icons::Bitmap>)>,
+}
+
 struct State {
     popup: Popup,
     comp: Compositor,
@@ -77,6 +83,9 @@ struct State {
     hover: Option<Hit>,
     hits: Vec<(Rect, Hit)>,
     icons: HashMap<String, Option<CompositionDrawingSurface>>,
+    content: Option<std::sync::mpsc::Receiver<Content>>,
+    refresh_tray: bool,
+    missing_icons: Vec<(String, String, i32)>,
     tracking: bool,
 }
 
@@ -104,6 +113,7 @@ pub fn init(comp: &Compositor) -> windows_core::Result<()> {
 
 
 pub fn pause_for_game() {
+    with(|s| { s.content = None; });
     shutdown();
     WIN_HELD.store(false, Ordering::Relaxed);
     WIN_SOLO.store(false, Ordering::Relaxed);
@@ -310,10 +320,11 @@ fn merged_apps() -> Vec<App> {
             out.push(App { name: p.name, path: p.path });
         }
     }
+    let mut names: HashSet<_> = out.iter().map(|a| a.name.to_lowercase()).collect();
     for a in apps::snapshot() {
         let nl = a.name.to_lowercase();
         let pl = a.path.to_lowercase();
-        if !seen.contains(&pl) && !out.iter().any(|e| e.name.to_lowercase() == nl) {
+        if !seen.contains(&pl) && names.insert(nl) {
             seen.insert(pl);
             out.push(a);
         }
@@ -388,6 +399,9 @@ pub fn show(comp: &Compositor, center_x: i32, bottom_y: i32, dpi: f32) {
                 hover: None,
                 hits: Vec::new(),
                 icons: HashMap::new(),
+                content: None,
+                refresh_tray: false,
+                missing_icons: Vec::new(),
                 tracking: false,
             });
         });
@@ -404,7 +418,8 @@ pub fn show(comp: &Compositor, center_x: i32, bottom_y: i32, dpi: f32) {
         s.apps = s.all_apps.clone();
         crate::perf::phase("apps", phase);
         let phase = crate::perf::mark();
-        s.tray = tray::running();
+        s.tray.clear();
+        s.refresh_tray = true;
         crate::perf::phase("tray", phase);
         OPEN_FLAG.store(true, Ordering::Relaxed);
         s.place_and_draw(true);
@@ -635,16 +650,62 @@ impl State {
         if let Some(v) = self.icons.get(&key) {
             return v.clone();
         }
-        let phase = crate::perf::mark();
-        let surf = icons::load(path, px)
-            .map(|b| icons::fit(b, px as u32))
-            .and_then(|b| self.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok());
-        crate::perf::phase("icons", phase);
-        if self.icons.len() > 260 {
-            self.icons.clear();
+        self.missing_icons.push((key, path.to_owned(), px));
+        None
+    }
+
+    fn request_content(&mut self) {
+        if self.content.is_some() || (!self.refresh_tray && self.missing_icons.is_empty()) {
+            return;
         }
-        self.icons.insert(key, surf.clone());
-        surf
+        let tray = self.refresh_tray;
+        let requests = std::mem::take(&mut self.missing_icons);
+        let hwnd = self.popup.hwnd.0 as isize;
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = std::thread::Builder::new().name("archyt-start-content".into()).spawn(move || {
+            let content = nacre_platform::gamemode::background_section().map(|_active| {
+                use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+                // SAFETY: initialize the new worker's COM apartment and balance success on this thread.
+                let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+                let tray = tray.then(tray::running);
+                let icons = requests.into_iter().map(|(key, path, px)| {
+                    let bitmap = icons::load(&path, px).map(|b| icons::fit(b, px as u32));
+                    (key, bitmap)
+                }).collect();
+                if com {
+                    // SAFETY: paired with this worker's successful CoInitializeEx.
+                    unsafe { CoUninitialize() };
+                }
+                Content { tray, icons }
+            });
+            if tx.send(content.unwrap_or(Content { tray: None, icons: Vec::new() })).is_ok() {
+                // SAFETY: the message carries no pointers or transferred ownership.
+                unsafe { let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_CONTENT_READY, WPARAM(0), LPARAM(0)); }
+            }
+        });
+        if worker.is_ok() {
+            self.refresh_tray = false;
+            self.content = Some(rx);
+        }
+    }
+
+    fn receive_content(&mut self) {
+        let Some(result) = self.content.as_ref().map(|rx| rx.try_recv()) else { return };
+        if matches!(result, Err(std::sync::mpsc::TryRecvError::Empty)) { return; }
+        self.content = None;
+        if let Ok(result) = result {
+            if let Some(tray) = result.tray {
+                if !self.refresh_tray { self.tray = tray; }
+            }
+            if self.icons.len() + result.icons.len() > 260 { self.icons.clear(); }
+            for (key, bitmap) in result.icons {
+                let surface = bitmap.and_then(|b| self.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok());
+                self.icons.insert(key, surface);
+            }
+            if self.popup.is_visible() && !crate::gamemode::is_active() {
+                self.draw_contents(self.popup.rect.2 as f32, self.popup.rect.3 as f32);
+            }
+        }
     }
 
     fn place_and_draw(&mut self, animate: bool) {
@@ -677,6 +738,7 @@ impl State {
     }
 
     fn draw_contents(&mut self, w: f32, h: f32) {
+        self.missing_icons.clear();
         let d = self.dpi;
         let content = self.popup.content.clone();
         if let Ok(k) = content.Children() {
@@ -853,6 +915,7 @@ impl State {
             self.hits.push((pr, hk));
             px_btn -= 34.0 * d;
         }
+        self.request_content();
     }
 
     fn hit_at(&self, x: f32, y: f32) -> Option<Hit> {
@@ -894,6 +957,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_KEYDOWN => {
             on_key_down(wp.0 as u16, ctrl_down());
+            LRESULT(0)
+        }
+        WM_CONTENT_READY => {
+            with(State::receive_content);
             LRESULT(0)
         }
         WM_APPS_READY => {

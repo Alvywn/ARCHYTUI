@@ -24,7 +24,7 @@ pub fn background_paused() -> bool {
     PAUSED.load(Ordering::Acquire)
 }
 
-pub(crate) fn background_section() -> Option<RwLockReadGuard<'static, ()>> {
+pub fn background_section() -> Option<RwLockReadGuard<'static, ()>> {
     let guard = BACKGROUND.try_read().ok()?;
     (!background_paused()).then_some(guard)
 }
