@@ -82,6 +82,8 @@ dipilih lewat *Material Visor* di Pengaturan → Tampilan; teksnya selalu putih.
 
 Rail dan Visor memakai pilihan **Monitor utama** atau **Monitor terpilih** di Pengaturan -> Rail. Tombol **Layar terpilih** berputar di antara nama perangkat monitor yang tersambung. Jika layar terpilih dicabut, keduanya kembali ke monitor utama. Rail saat ini hanya berjalan pada satu layar; mode Rail di semua monitor belum tersedia.
 
+Dalam mode **Pintar**, arahkan kursor ke tepi atas monitor tempat Rail berada dan tahan sekitar 200 ms. Visor ikut muncul saat Rail terungkap, termasuk di atas aplikasi layar penuh. Setelah kursor meninggalkan keduanya, kebijakan sembunyi otomatis berlaku kembali. Mode Game menjeda perilaku ini.
+
 **Saat diam** Visor menampilkan **sapaan & info** yang berganti pelan tiap ±9 detik: sapaan ("Selamat malam, Rani",
 hanya tulisan di tengah), jam, tanggal, dan baterai (ikon di kiri, nilai di kanan). Di Pengaturan → Visor → *Saat Visor
 diam* → **Tampilkan** ada tiga pilihan: **Sapaan & info**, **Musik & lirik**, dan **Kosong**; di sana juga **Nama

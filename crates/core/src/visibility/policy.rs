@@ -26,6 +26,10 @@ pub struct Inputs {
     pub revealing: bool,
 }
 
+pub fn follow_rail_reveal(mode: Mode, monitor: crate::monitor::MonitorRect, rail: Option<crate::monitor::MonitorRect>) -> bool {
+    mode == Mode::AutoHide && rail == Some(monitor)
+}
+
 pub fn should_hide(mode: Mode, i: &Inputs) -> bool {
     if i.revealing {
         return false;
@@ -81,6 +85,23 @@ mod tests {
     fn fullscreen_hides_even_when_edge_is_armed() {
         assert!(should_hide(Mode::AutoHide, &Inputs { fullscreen: true, edge_armed: true, ..i() }));
         assert!(!should_hide(Mode::AutoHide, &Inputs { fullscreen: true, interacting: true, ..i() }));
+    }
+
+    #[test]
+    fn smart_visor_follows_only_an_active_rail_on_its_monitor() {
+        use crate::monitor::MonitorRect;
+        let left = MonitorRect { left: -1920, top: 0, right: 0, bottom: 1080 };
+        let right = MonitorRect { left: 0, right: 1920, ..left };
+        for (mode, rail, hidden) in [
+            (Mode::AutoHide, Some(left), false),
+            (Mode::AutoHide, None, true),
+            (Mode::AutoHide, Some(right), true),
+            (Mode::OnDemand, Some(left), true),
+            (Mode::Always, Some(left), true),
+        ] {
+            let inputs = Inputs { fullscreen: true, overlapped: true, revealing: follow_rail_reveal(mode, left, rail), ..i() };
+            assert_eq!(should_hide(mode, &inputs), hidden);
+        }
     }
 
     #[test]

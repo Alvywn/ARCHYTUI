@@ -44,6 +44,7 @@ const WM_DISPLAYCHANGE: u32 = 0x007E;
 const WM_DPICHANGED: u32 = 0x02E0;
 const WM_POWERBROADCAST: u32 = 0x0218;
 const WM_SETTINGCHANGE: u32 = 0x001A;
+pub(crate) const WM_RAIL_REVEAL: u32 = WM_APP + 245;
 const STRIP_ENTER: u32 = WM_APP + 14;
 const STRIP_LEAVE: u32 = WM_APP + 15;
 const WM_TOPMOST: u32 = WM_APP + 72;
@@ -2007,7 +2008,9 @@ impl Notch {
             edge_armed: self.edge_armed,
             starting: self.starting,
             fullscreen: self.overlap.fullscreen,
-            revealing: false,
+            revealing: nacre_core::visibility::policy::follow_rail_reveal(
+                self.vis, self.screen_rect, crate::menubar::pointer_reveal_monitor(),
+            ),
         };
         let policy_hide = should_hide(self.vis, &inputs);
         let hide = self.off || policy_hide;
@@ -2525,6 +2528,12 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_MOUSEWHEEL => {
             let delta = (wp.0 >> 16) as i16;
             with(hwnd, |d| d.on_wheel(delta));
+            LRESULT(0)
+        }
+        WM_RAIL_REVEAL => {
+            with(hwnd, |d| {
+                if d.vis == Vis::AutoHide && !d.off { d.update_visibility(); }
+            });
             LRESULT(0)
         }
         STRIP_ENTER => {

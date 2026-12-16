@@ -11,7 +11,8 @@ use nacre_platform::wins::{enumerate, focus, tracker};
 use nacre_platform::{keys, launch, log, radio, shell, sys, time};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::Tier;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use nacre_core::monitor::MonitorRect;
 use std::collections::HashMap;
 use std::time::Instant;
 use windows::core::w;
@@ -111,8 +112,19 @@ struct Ctl {
 }
 
 thread_local! {
+    static POINTER_REVEAL: Cell<Option<MonitorRect>> = const { Cell::new(None) };
     static BAR: RefCell<Option<Box<Bar>>> = const { RefCell::new(None) };
     static CTL: RefCell<Option<Ctl>> = const { RefCell::new(None) };
+}
+
+pub fn pointer_reveal_monitor() -> Option<MonitorRect> {
+    POINTER_REVEAL.get()
+}
+
+fn publish_pointer_reveal(monitor: Option<MonitorRect>) {
+    if POINTER_REVEAL.replace(monitor) != monitor {
+        services::post_island(crate::notch::WM_RAIL_REVEAL);
+    }
 }
 
 fn with_bar<R>(f: impl FnOnce(&mut Bar) -> R) -> Option<R> {
@@ -261,6 +273,7 @@ pub fn reconcile_overlap() {
 }
 
 pub fn pause_for_game() {
+    publish_pointer_reveal(None);
     shutdown();
     CTL.with(|c| {
         if let Some(ctl) = c.borrow().as_ref() {
@@ -836,15 +849,18 @@ impl Bar {
     fn update_visibility(&mut self) {
         if crate::gamemode::is_active() { return; }
         crate::smart_watch::subscribe(crate::smart_watch::RAIL, self.mode == Mode::AutoHide);
+        let smart_edge = self.mode == Mode::AutoHide && !prefs::safe_mode();
         let inputs = Inputs {
             overlapped: self.overlap.overlapped,
             interacting: self.interacting(),
             edge_armed: self.edge_armed,
             starting: false,
             fullscreen: self.overlap.fullscreen,
-            revealing: false,
+            revealing: smart_edge && self.edge_armed,
         };
         let hide = should_hide(self.mode, &inputs);
+        let pointer_active = self.edge_armed || self.tracking || self.grace || self.open.is_some();
+        publish_pointer_reveal((!prefs::safe_mode() && !hide && pointer_active).then_some(self.screen_rect));
         crate::perf::decision("Rail", self.popup.hwnd, self.mode == Mode::AutoHide, self.screen_rect, inputs, hide);
         if self.mode == Mode::AutoHide && log::smart_diagnostics_enabled() {
             let diag = overlap::evaluate_on_diagnostic(
@@ -861,7 +877,7 @@ impl Bar {
             crate::smartdiag::decision("Rail", self.screen_rect, self.overlap, hide, false, &diag);
         }
         if let Some(s) = &self.strip {
-            s.set_visible(!self.overlap.fullscreen);
+            s.set_visible(smart_edge || !self.overlap.fullscreen);
         }
         if hide && self.shown {
             self.shown = false;
@@ -2229,6 +2245,7 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     if msg == WM_NCDESTROY {
+        publish_pointer_reveal(None);
         crate::perf::forget(hwnd);
         crate::smart_watch::subscribe(crate::smart_watch::RAIL, false);
     }
@@ -2252,6 +2269,7 @@ unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     };
                     if TrackMouseEvent(&mut t).is_ok() {
                         b.tracking = true;
+                        b.update_visibility();
                     }
                 }
                 let id = b.id_at(x);
