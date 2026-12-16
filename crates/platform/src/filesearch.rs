@@ -36,6 +36,10 @@ fn matches(words: &[String], name: &str) -> bool {
 }
 
 pub fn search_in(roots: &[PathBuf], query: &str, budget: Duration, limit: usize, max_depth: usize) -> Vec<Hit> {
+    search_until(roots, query, budget, limit, max_depth, || false)
+}
+
+fn search_until(roots: &[PathBuf], query: &str, budget: Duration, limit: usize, max_depth: usize, cancelled: impl Fn() -> bool) -> Vec<Hit> {
     let words: Vec<String> = query.split_whitespace().map(|w| w.to_lowercase()).collect();
     if words.is_empty() {
         return vec![];
@@ -44,12 +48,15 @@ pub fn search_in(roots: &[PathBuf], query: &str, budget: Duration, limit: usize,
     let mut found: Vec<Hit> = Vec::new();
     let mut visited = 0usize;
     let mut queue: std::collections::VecDeque<(PathBuf, usize)> = roots.iter().map(|r| (r.clone(), 0)).collect();
-    while let Some((dir, depth)) = queue.pop_front() {
+    'dirs: while let Some((dir, depth)) = queue.pop_front() {
+        if cancelled() { return Vec::new(); }
         if start.elapsed() > budget || visited > 60_000 || found.len() >= limit * 6 {
             break;
         }
         let Ok(rd) = std::fs::read_dir(&dir) else { continue };
         for e in rd.flatten() {
+            if cancelled() { return Vec::new(); }
+            if start.elapsed() > budget || visited >= 60_000 || found.len() >= limit * 6 { break 'dirs; }
             visited += 1;
             let name = e.file_name().to_string_lossy().to_string();
             let Ok(ft) = e.file_type() else { continue };
@@ -72,7 +79,11 @@ pub fn search_in(roots: &[PathBuf], query: &str, budget: Duration, limit: usize,
 }
 
 pub fn search(query: &str) -> Vec<Hit> {
-    search_in(&roots(), query, Duration::from_millis(450), 20, 5)
+    search_cancellable(query, || false)
+}
+
+pub fn search_cancellable(query: &str, cancelled: impl Fn() -> bool) -> Vec<Hit> {
+    search_until(&roots(), query, Duration::from_millis(450), 20, 5, cancelled)
 }
 
 #[allow(dead_code)]
@@ -94,6 +105,13 @@ mod tests {
         std::fs::write(base.join("a/other.txt"), b"x").unwrap();
         std::fs::create_dir_all(base.join("node_modules/zzz")).unwrap();
         std::fs::write(base.join("node_modules/zzz/final report.js"), b"x").unwrap();
+        let checks = std::cell::Cell::new(0);
+        let cancelled = search_until(std::slice::from_ref(&base), "report", Duration::from_secs(2), 10, 5, || {
+            checks.set(checks.get() + 1);
+            checks.get() == 3
+        });
+        assert_eq!(checks.get(), 3);
+        assert!(cancelled.is_empty());
         let hits = search_in(&[base.clone()], "report FINAL", Duration::from_secs(2), 10, 5);
         let names: Vec<&str> = hits.iter().map(|h| h.name.as_str()).collect();
         assert!(names.contains(&"Report Final.txt"));

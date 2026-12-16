@@ -13,7 +13,7 @@ use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::{GlassPanel, GlassParams};
 use std::cell::RefCell;
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::{mpsc, Arc, Mutex};
 use windows::core::w;
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, POINT, WPARAM};
 use windows::Win32::Graphics::Gdi::{CreateRectRgn, SetWindowRgn};
@@ -39,6 +39,8 @@ const WM_FILES: u32 = WM_APP + 84;
 const WM_THUMBS: u32 = WM_APP + 85;
 const WM_MOUSELEAVE_SPOT: u32 = 0x02A3;
 const T_MORPH: usize = 1;
+const T_FILE_SEARCH: usize = 3;
+const WM_ICONS: u32 = WM_APP + 86;
 const T_REGION: usize = 2;
 const T_FINISH: usize = 9;
 const HOTKEY_ID: i32 = 0xAB01;
@@ -118,6 +120,8 @@ enum Run {
     Copy(String),
 }
 
+type IconBatch = Vec<(String, Option<Bitmap>)>;
+
 struct Spot {
     popup: Popup,
     gfx: Gfx,
@@ -134,14 +138,17 @@ struct Spot {
     cat: Option<Cat>,
     filter: Option<Filter>,
     files: Vec<Hit>,
-    files_gen: u64,
-    shared_files: Arc<Mutex<(u64, Vec<Hit>)>>,
+    file_query: Arc<()>,
+    file_results: Option<mpsc::Receiver<Vec<Hit>>>,
+    search_due: Option<std::time::Instant>,
     quick: HashMap<String, String>,
     editing: Option<usize>,
     edit_buf: String,
     hits: Vec<(Rect, HitKind)>,
     circles: Vec<GlassPanel>,
     text_cache: HashMap<String, (CompositionDrawingSurface, i32, i32)>,
+    icon_requests: Vec<(String, String, i32)>,
+    icon_results: Option<mpsc::Receiver<IconBatch>>,
     icon_cache: HashMap<String, Option<CompositionDrawingSurface>>,
     geo: Geo,
     cur: Rect,
@@ -469,7 +476,9 @@ pub fn toggle_mode(mode: Mode) {
 
 pub fn close() {
     let s = SPOT.with(|c| c.borrow_mut().take());
-    if let Some(s) = s {
+    if let Some(mut s) = s {
+        s.cancel_file_search();
+        s.icon_results = None;
         finish_closing();
         let root = s.popup.root().clone();
         let _ = crate::motion::scalar(&s.comp, &root, "Opacity", 1.0, 0.0, 90);
@@ -575,14 +584,17 @@ fn create(comp: &Compositor, mode: Mode) -> windows_core::Result<Box<Spot>> {
         cat: None,
         filter: None,
         files: vec![],
-        files_gen: 0,
-        shared_files: Arc::new(Mutex::new((0, vec![]))),
+        file_query: Arc::new(()),
+        file_results: None,
+        search_due: None,
         quick,
         editing: None,
         edit_buf: String::new(),
         hits: vec![],
         circles: vec![],
         text_cache: HashMap::new(),
+        icon_requests: Vec::new(),
+        icon_results: None,
         icon_cache: HashMap::new(),
         geo: g,
         cur: idle,
@@ -737,6 +749,7 @@ impl Spot {
     }
 
     fn reset_state(&mut self, mode: Mode) {
+        self.cancel_file_search();
         self.mode = mode;
         self.query.clear();
         self.sel = 0;
@@ -1100,38 +1113,42 @@ impl Spot {
     }
 
     fn request_files(&mut self) {
-        let q = self.query.trim().to_string();
-        self.files_gen += 1;
-        if q.chars().count() < 2 {
-            self.files.clear();
-            return;
+        self.cancel_file_search();
+        self.files.clear();
+        if !(self.mode == Mode::Files || (self.mode == Mode::Search && matches!(self.filter, None | Some(Filter::Files))))
+            || self.query.trim().chars().take(2).count() < 2 { return; }
+
+        self.search_due = Some(std::time::Instant::now() + std::time::Duration::from_millis(140));
+        // SAFETY: this timer belongs to the live Spotlight popup; no callback or payload.
+        if unsafe { SetTimer(Some(self.popup.hwnd), T_FILE_SEARCH, 140, None) } == 0 {
+            self.start_file_search();
         }
-        let (gen, shared) = (self.files_gen, self.shared_files.clone());
-        let h = CTL
-            .with(|c| c.borrow().as_ref().map(|c| c.hwnd.0 as isize))
-            .unwrap_or(0);
-        std::thread::spawn(move || {
-            let hits = filesearch::search(&q);
-            {
-                let mut g = shared.lock().unwrap();
-                if gen >= g.0 {
-                    *g = (gen, hits);
-                }
-            }
-            unsafe {
-                let _ = PostMessageW(Some(HWND(h as *mut _)), WM_FILES, WPARAM(0), LPARAM(0));
-            }
-        });
     }
 
-    fn take_files(&mut self) -> bool {
-        let g = self.shared_files.lock().unwrap();
-        if g.0 == self.files_gen && g.0 != 0 {
-            self.files = g.1.clone();
-            true
-        } else {
-            false
+    fn cancel_file_search(&mut self) {
+        if self.search_due.take().is_some() {
+            // SAFETY: cancel only the popup's own file-search timer.
+            unsafe { let _ = KillTimer(Some(self.popup.hwnd), T_FILE_SEARCH); }
         }
+        self.file_query = Arc::new(());
+        self.file_results = None;
+    }
+
+    fn start_file_search(&mut self) {
+        self.search_due = None;
+        // SAFETY: timer is one-shot and owned by this popup.
+        unsafe { let _ = KillTimer(Some(self.popup.hwnd), T_FILE_SEARCH); }
+        let query = self.query.trim().to_owned();
+        let token = Arc::downgrade(&self.file_query);
+        let hwnd = self.popup.hwnd.0 as isize;
+        let (tx, rx) = mpsc::channel();
+        if std::thread::Builder::new().name("spotlight-files".into()).spawn(move || {
+            let hits = filesearch::search_cancellable(&query, || token.strong_count() == 0);
+            if tx.send(hits).is_ok() {
+                // SAFETY: the message carries no data; results belong to this query's channel.
+                unsafe { let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_FILES, WPARAM(0), LPARAM(0)); }
+            }
+        }).is_ok() { self.file_results = Some(rx); }
     }
 
     fn action_row(&self, i: usize) -> Row {
@@ -1255,27 +1272,54 @@ impl Spot {
         if let Some(c) = self.icon_cache.get(&key) {
             return c.clone();
         }
-        let plates = prefs::get().dock_plates;
-        let s = icons::load(path, px).and_then(|mut b| {
-            if !icons::is_themed(path) {
-                if plates && b.w == b.h {
-                    b.bgra = nacre_core::iconplate::plate(&b.bgra, b.w);
-                }
-                let p = prefs::get();
-                b.bgra = nacre_core::iconplate::style_icon_v(
-                    &b.bgra,
-                    p.icon_style,
-                    p.icon_tint,
-                    prefs::icon_dark(),
-                );
-            }
-            self.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok()
-        });
-        if self.icon_cache.len() > 200 {
-            self.icon_cache.clear();
+        if self.icon_results.is_none() && !self.icon_requests.iter().any(|(k, _, _)| k == &key) {
+            self.icon_requests.push((key, path.to_owned(), px));
         }
-        self.icon_cache.insert(key, s.clone());
-        s
+        None
+    }
+
+    fn load_visible_icons(&mut self) {
+        if self.icon_requests.is_empty() || self.icon_results.is_some() { return; }
+        let requests = std::mem::take(&mut self.icon_requests);
+        let p = prefs::get();
+        let dark = prefs::icon_dark();
+        let hwnd = self.popup.hwnd.0 as isize;
+        let (tx, rx) = mpsc::channel();
+        if std::thread::Builder::new().name("spotlight-icons".into()).spawn(move || {
+            let Some(_active) = nacre_platform::gamemode::background_section() else { return };
+            use windows::Win32::System::Com::{CoInitializeEx, CoUninitialize, COINIT_MULTITHREADED};
+            // SAFETY: initialize COM on this short-lived worker; all Shell objects stay here.
+            let com = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) }.is_ok();
+            let batch = requests.into_iter().map(|(key, path, px)| {
+                let bitmap = icons::load(&path, px).map(|mut b| {
+                    if !icons::is_themed(&path) {
+                        if p.dock_plates && b.w == b.h { b.bgra = nacre_core::iconplate::plate(&b.bgra, b.w); }
+                        b.bgra = nacre_core::iconplate::style_icon_v(&b.bgra, p.icon_style, p.icon_tint, dark);
+                    }
+                    b
+                });
+                (key, bitmap)
+            }).collect();
+            if com {
+                // SAFETY: balances successful CoInitializeEx on this thread.
+                unsafe { CoUninitialize(); }
+            }
+            if tx.send(batch).is_ok() {
+                // SAFETY: the popup owns the receiver; the message transfers no pointers.
+                unsafe { let _ = PostMessageW(Some(HWND(hwnd as *mut _)), WM_ICONS, WPARAM(0), LPARAM(0)); }
+            }
+        }).is_ok() { self.icon_results = Some(rx); }
+    }
+
+    fn receive_icons(&mut self) {
+        let Some(batch) = self.icon_results.as_ref().and_then(|rx| rx.try_recv().ok()) else { return };
+        self.icon_results = None;
+        if self.icon_cache.len() + batch.len() > 200 { self.icon_cache.clear(); }
+        for (key, bitmap) in batch {
+            let surface = bitmap.and_then(|b| self.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok());
+            self.icon_cache.insert(key, surface);
+        }
+        self.render();
     }
 
     fn sym(
@@ -1412,6 +1456,7 @@ impl Spot {
         } else {
             self.render_panel(&content, intro);
         }
+        self.load_visible_icons();
     }
 
     fn render_compact(&mut self, content: &ContainerVisual) {
@@ -2555,18 +2600,6 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             });
             LRESULT(0)
         }
-        WM_FILES => {
-            with_spot(|s| {
-                if s.take_files() && matches!(s.mode, Mode::Search | Mode::Files) {
-                    let (sel, scroll) = (s.sel, s.scroll);
-                    s.rebuild_rows();
-                    s.sel = sel.min(s.rows.len().saturating_sub(1));
-                    s.scroll = scroll;
-                    s.render();
-                }
-            });
-            LRESULT(0)
-        }
         m if m == prefs::WM_PREFS => {
             let settings = prefs::get();
             clipboard::set_enabled(settings.clipboard_history);
@@ -2582,7 +2615,27 @@ fn ctrl_down() -> bool {
 }
 
 unsafe extern "system" fn spot_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dispatch = crate::perf::dispatch("ArchytSpotlight", msg);
     match msg {
+        WM_FILES => {
+            with_spot(|s| {
+                if let Some(hits) = s.file_results.as_ref().and_then(|r| r.try_recv().ok()) {
+                    s.file_results = None;
+                    if hits.is_empty() { return; }
+                    s.files = hits;
+                    let (sel, scroll) = (s.sel, s.scroll);
+                    s.rebuild_rows();
+                    s.sel = sel.min(s.rows.len().saturating_sub(1));
+                    s.scroll = scroll;
+                    s.render();
+                }
+            });
+            LRESULT(0)
+        }
+        WM_ICONS => {
+            with_spot(Spot::receive_icons);
+            LRESULT(0)
+        }
         WM_CHAR => {
             let c = wp.0 as u32;
             if c >= 32 && c != 127 && !ctrl_down() {
@@ -2621,6 +2674,7 @@ unsafe extern "system" fn spot_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         return true;
                     }
                     if !s.query.is_empty() {
+                        s.cancel_file_search();
                         s.query.clear();
                         s.files.clear();
                         s.rebuild_rows();
@@ -2782,7 +2836,13 @@ unsafe extern "system" fn spot_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
         }
         WM_TIMER => {
             let id = wp.0;
-            if id == T_MORPH {
+            if id == T_FILE_SEARCH {
+                with_spot(|s| {
+                    if s.search_due.is_some_and(|due| std::time::Instant::now() >= due) {
+                        s.start_file_search();
+                    }
+                });
+            } else if id == T_MORPH {
                 with_spot(|s| s.finish_morph());
             } else if id == T_REGION {
                 let _ = KillTimer(Some(hwnd), T_REGION);
@@ -2803,6 +2863,7 @@ unsafe extern "system" fn spot_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                     }
                     HitKind::Filter(f) => {
                         s.filter = if s.filter == Some(f) { None } else { Some(f) };
+                        s.request_files();
                         s.rebuild_rows();
                         s.render();
                         Run::Nothing
