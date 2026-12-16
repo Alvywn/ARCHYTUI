@@ -83,6 +83,7 @@ struct Bar {
     left: Vec<Placed>,
     right: Vec<Placed>,
     app: String,
+    rail_caption: String,
     hidden: Vec<isize>,
     menu: Menu,
     open: Option<u32>,
@@ -550,6 +551,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         left: vec![],
         right: vec![],
         app: String::new(),
+        rail_caption: String::new(),
         hidden: vec![],
         menu,
         open: None,
@@ -956,11 +958,9 @@ impl Bar {
             .iter()
             .find(|w| w.hwnd == fg)
             .map(|w| {
-                if !w.name.is_empty() {
-                    w.name.clone()
-                } else {
-                    nacre_core::dock::items::name_from_path(&w.path)
-                }
+                let catalog = w.path.get(..6).filter(|s| s.eq_ignore_ascii_case("shell:"))
+                    .and_then(|_| nacre_platform::apps::cached_display_name(&w.path));
+                lay::app_caption(&w.path, &w.name, &w.title, catalog.as_deref(), prefs::tr("Aplikasi"))
             })
             .filter(|n| !n.is_empty());
         let Some(name) = name else { return changed };
@@ -979,6 +979,8 @@ impl Bar {
     fn relayout(&mut self) {
         let d = self.dpi;
         let pad = 11.0 * d;
+        let cap = (self.screen.0 as f32 * 0.16).min(160.0 * d);
+        self.rail_caption = lay::fit_caption(&self.app_label(), cap, |s| self.text_w(s, APP_W));
         let t = |s: &str, wgt: i32| self.text_w(s, wgt) + 2.0 * pad;
         let mut left = vec![
             LItem {
@@ -987,7 +989,7 @@ impl Bar {
             },
             LItem {
                 id: APP,
-                width: t(&self.app_label(), APP_W),
+                width: t(&self.rail_caption, APP_W),
             },
         ];
         if self.native.is_empty() {
@@ -1520,7 +1522,7 @@ impl Bar {
     fn draw_items(&mut self) {
         let lefts = self.left.clone();
         let rights = self.right.clone();
-        let (app, clock) = (self.app_label(), self.clock_text());
+        let (app, clock) = (self.rail_caption.clone(), self.clock_text());
         for p in &lefts {
             match p.id {
                 LOGO => self.draw_logo(p.x, p.w),

@@ -74,6 +74,11 @@ pub fn refresh(notify: impl Fn() + Send + 'static) {
     });
 }
 
+pub fn cached_display_name(path: &str) -> Option<String> {
+    CACHE.lock().unwrap_or_else(|e| e.into_inner()).as_ref()?
+        .iter().find(|app| app.path.eq_ignore_ascii_case(path)).map(|app| app.name.clone())
+}
+
 pub fn snapshot() -> Vec<App> {
     CACHE.lock().unwrap_or_else(|e| e.into_inner()).clone().unwrap_or_default()
 }

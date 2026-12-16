@@ -49,9 +49,61 @@ pub fn bar_height(dpi: f32, notch_height_dp: Option<f32>) -> f32 {
     (notch_height_dp.unwrap_or(26.0) * dpi).round()
 }
 
+/// AppsFolder targets use a launch identity that must never become a Rail caption.
+pub fn app_caption(path: &str, friendly: &str, title: &str, catalog: Option<&str>, fallback: &str) -> String {
+    let packaged = path.get(..6).is_some_and(|prefix| prefix.eq_ignore_ascii_case("shell:"))
+        || path.split_once('?').is_some_and(|(exe, _)| {
+            exe.rsplit(['\\', '/']).next().is_some_and(|file| file.eq_ignore_ascii_case("ApplicationFrameHost.exe"))
+        });
+    if packaged {
+        return [catalog.unwrap_or(""), title, fallback].into_iter().map(str::trim)
+            .find(|s| !s.is_empty() && !s.contains('\\') && !s.split_once('!').is_some_and(|(family, _)| family.contains('_')) && !s.starts_with("ms-resource:"))
+            .unwrap_or(fallback).to_owned();
+    }
+    if !friendly.trim().is_empty() { return friendly.trim().to_owned(); }
+    crate::dock::items::name_from_path(path)
+}
+
+/// Fit the caption once when arranging the Rail, using the current font and DPI.
+pub fn fit_caption(text: &str, width: f32, measure: impl Fn(&str) -> f32) -> String {
+    if measure(text) <= width { return text.to_owned(); }
+    let mut prefix = String::new();
+    for ch in text.chars() {
+        prefix.push(ch);
+        prefix.push('\u{2026}');
+        if measure(&prefix) > width {
+            prefix.pop();
+            prefix.pop();
+            break;
+        }
+        prefix.pop();
+    }
+    prefix.truncate(prefix.trim_end().len());
+    prefix.push('\u{2026}');
+    prefix
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn packaged_caption_uses_catalog_then_title_and_keeps_ids_out_of_the_rail() {
+        let id = "windows.immersivecontrolpanel_cw5n1h2txyewy!microsoft.windows.immersivecontrolpanel";
+        let path = format!("shell:AppsFolder\\{id}");
+        assert_eq!(app_caption(&path, "", "System", Some("Settings"), "App"), "Settings");
+        assert_eq!(app_caption(&path, "", "Settings", None, "App"), "Settings");
+        assert_eq!(app_caption(&path, "", id, Some(id), "App"), "App");
+        assert_eq!(app_caption("ApplicationFrameHost.exe?Clock", "", "Clock", None, "App"), "Clock");
+        assert_eq!(app_caption("Paint.exe", "Paint", "Document", None, "App"), "Paint");
+    }
+
+    #[test]
+    fn caption_width_includes_the_ellipsis() {
+        let width = |s: &str| s.chars().count() as f32;
+        assert_eq!(fit_caption("Paint", 5.0, width), "Paint");
+        assert_eq!(fit_caption("Caf\u{e9} application", 5.0, width), "Caf\u{e9}\u{2026}");
+    }
 
     fn items(ws: &[f32]) -> Vec<Item> {
         ws.iter().enumerate().map(|(i, w)| Item { id: i as u32, width: *w }).collect()
