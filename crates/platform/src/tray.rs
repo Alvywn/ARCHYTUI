@@ -24,7 +24,6 @@ pub struct TrayApp {
     pub exe: String,
     pub tooltip: String,
     pub pids: Vec<u32>,
-    pub hwnd: Option<isize>,
 }
 
 const NOISE_EXES: &[&str] = &[
@@ -137,62 +136,33 @@ fn notify_icon_registry() -> HashMap<String, String> {
     out
 }
 
-fn pid_windows() -> HashMap<u32, isize> {
-    struct Ctx {
-        map: HashMap<u32, isize>,
-    }
-    unsafe extern "system" fn cb(hwnd: HWND, lp: LPARAM) -> BOOL {
-        let ctx = &mut *(lp.0 as *mut Ctx);
-        let mut pid = 0u32;
-        GetWindowThreadProcessId(hwnd, Some(&mut pid));
-        if pid != 0 {
-            ctx.map.entry(pid).or_insert(hwnd.0 as isize);
-        }
-        BOOL(1)
-    }
-    let mut ctx = Ctx { map: HashMap::new() };
-    unsafe {
-        let _ = EnumWindows(Some(cb), LPARAM(&mut ctx as *mut Ctx as isize));
-    }
-    ctx.map
-}
-
 pub fn running() -> Vec<TrayApp> {
     let own_pid = std::process::id();
     let reg = notify_icon_registry();
-    let visible_wins = enumerate::list(own_pid);
-    let mut visible_exes: HashSet<String> = HashSet::new();
-    let mut visible_hwnd_by_exe: HashMap<String, isize> = HashMap::new();
-    for w in &visible_wins {
-        let k = w.path.to_lowercase();
-        visible_exes.insert(k.clone());
-        visible_hwnd_by_exe.entry(k).or_insert(w.hwnd);
+    if reg.is_empty() {
+        return Vec::new();
     }
-    let hwnds = pid_windows();
-    let sys_root = std::env::var("SystemRoot").unwrap_or_else(|_| r"C:\Windows".to_string()).to_lowercase();
+    let processes = enumerate::all_pids().into_iter().filter(|&pid| pid != own_pid)
+        .filter_map(|pid| enumerate::exe_path_of_pid(pid).map(|exe| (pid, exe)));
+    registered_apps(&reg, processes, names::friendly)
+}
 
+fn registered_apps(
+    reg: &HashMap<String, String>,
+    processes: impl Iterator<Item = (u32, String)>,
+    friendly_name: impl Fn(&str) -> String,
+) -> Vec<TrayApp> {
     let mut by_exe: HashMap<String, TrayApp> = HashMap::new();
-    for pid in enumerate::all_pids() {
-        if pid == own_pid {
-            continue;
-        }
-        let Some(exe) = enumerate::exe_path_of_pid(pid) else { continue };
+    for (pid, exe) in processes {
         let lower = exe.to_lowercase();
         let file = lower.rsplit('\\').next().unwrap_or("");
         if NOISE_EXES.contains(&file) {
             continue;
         }
-        let in_reg = reg.get(&lower);
-        let in_windows_dir = lower.starts_with(&sys_root);
-        let has_any_win = hwnds.contains_key(&pid);
-        let is_bg_user_app = !in_windows_dir && has_any_win && !visible_exes.contains(&lower);
-
-        if in_reg.is_none() && !is_bg_user_app {
-            continue;
-        }
-        let entry = by_exe.entry(lower.clone()).or_insert_with(|| {
-            let tip = in_reg.cloned().unwrap_or_default();
-            let friendly = names::friendly(&exe);
+        let Some(tooltip) = reg.get(&lower) else { continue };
+        let entry = by_exe.entry(lower).or_insert_with(|| {
+            let tip = tooltip.clone();
+            let friendly = friendly_name(&exe);
             let stem = nacre_core::dock::items::name_from_path(&exe);
             let name = if !friendly.is_empty() {
                 friendly
@@ -201,15 +171,9 @@ pub fn running() -> Vec<TrayApp> {
             } else {
                 stem
             };
-            let hwnd = visible_hwnd_by_exe.get(&lower).copied().or_else(|| hwnds.get(&pid).copied());
-            TrayApp { name, exe: exe.clone(), tooltip: tip, pids: Vec::new(), hwnd }
+            TrayApp { name, exe, tooltip: tip, pids: Vec::new() }
         });
-        if !entry.pids.contains(&pid) {
-            entry.pids.push(pid);
-        }
-        if entry.hwnd.is_none() {
-            entry.hwnd = hwnds.get(&pid).copied();
-        }
+        entry.pids.push(pid);
     }
 
     let mut list: Vec<TrayApp> = by_exe.into_values().collect();
@@ -480,6 +444,23 @@ pub fn quit(app: &TrayApp) {
 #[cfg(test)]
 mod tests {
     use super::expand_known_guid;
+
+    #[test]
+    fn lists_only_running_registered_executables_and_groups_their_pids() {
+        let reg = [
+            (r"c:\apps\launcher.exe".into(), String::new()),
+            (r"c:\apps\closed.exe".into(), "Closed app".into()),
+        ].into_iter().collect();
+        let processes = [
+            (10, r"C:\Apps\Launcher.exe".into()),
+            (11, r"C:\Apps\crashpad_handler.exe".into()),
+            (12, r"C:\Other\Launcher.exe".into()),
+            (13, r"c:\apps\LAUNCHER.exe".into()),
+        ];
+        let apps = super::registered_apps(&reg, processes.into_iter(), |_| "Launcher".into());
+        assert_eq!(apps.len(), 1);
+        assert_eq!(apps[0].pids, [10, 13]);
+    }
 
     #[test]
     fn expand_known_guid_handles_non_ascii_at_byte_38_without_panicking() {
