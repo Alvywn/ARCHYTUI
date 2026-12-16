@@ -1462,7 +1462,9 @@ impl Notch {
 
     fn on_lyric_tick(&mut self) {
         let pos = self.position_ms();
-        let mode = crate::prefs::get().lyrics_highlight;
+        let prefs = crate::prefs::get();
+        let mode = prefs.lyrics_highlight;
+        let animate = prefs.anim && !crate::prefs::safe_mode() && self.shown && self.playing && !crate::gamemode::is_active();
         let idx = self.lyr.as_ref().and_then(|l| l.index_at(pos).map(|line| {
             let word = if mode > 0 { l.word_index(line, pos, mode == 2) } else { None };
             (line, word)
@@ -1472,20 +1474,34 @@ impl Notch {
             let current_line = idx.map(|(line, _)| line);
             let forward = matches!((previous_line, current_line), (Some(a), Some(b)) if b == a + 1)
                 || (previous_line.is_none() && current_line == Some(0));
+            let previous_word = self.lyr_idx.and_then(|(_, word)| word);
             self.lyr_idx = idx;
             if self.look.view == View::Compact(state::Activity::Lyrics) {
-                if current_line != previous_line { self.swap_lyric(); }
+                if current_line != previous_line {
+                    if animate && forward { self.swap_lyric(); } else { self.render(); }
+                }
             } else if self.mode == Mode::Open(Tab::Play)
                 || self.look.view == View::Compact(state::Activity::Player)
             {
                 if let Some((line, word)) = idx {
-                    if current_line == previous_line && self.live_vis.highlight_word(line, word) {
+                    let next_word = word.is_some_and(|i| i == previous_word.map_or(0, |prev| prev + 1));
+                    let word_ms = if animate && next_word {
+                        self.lyr.as_ref().and_then(|l| l.next_word_change_ms(pos, mode == 2))
+                            .map_or(150, |next| (next - pos).clamp(1, 150) as u32)
+                    } else { 0 };
+                    if current_line == previous_line && self.live_vis.highlight_word(line, word, word_ms, self.dpi) {
                         self.schedule_lyric();
                         return;
                     }
                 }
                 self.render();
-                if forward {
+                if animate && forward {
+                    let ms = self.lyr.as_ref().and_then(|l| l.next_change_ms(pos))
+                        .map_or(420, |next| (next - pos).clamp(1, 420) as u32);
+                    if let Some(active) = &self.live_vis.active_lyric {
+                        let _ = crate::motion::scalar(&self.paint.comp, active, "Opacity", 0.60, 1.0, ms.min(240));
+                        let _ = crate::motion::scalar(&self.paint.comp, active, "Offset.X", 5.0 * self.dpi, 0.0, ms.min(240));
+                    }
                     if let Some(sc) = &self.live_vis.lyric_scroll {
                         if let Ok(o) = sc.cast::<CompositionObject>() {
                             let _ = keyframes(
@@ -1494,7 +1510,7 @@ impl Notch {
                                 "Offset.Y",
                                 self.live_vis.lyric_shift,
                                 0.0,
-                                420,
+                                ms,
                                 0,
                             );
                         }

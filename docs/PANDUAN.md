@@ -155,7 +155,7 @@ Matikan lewat Pengaturan → Visor → Aktivitas → "Tampilkan unduhan (Store, 
 
 Saat lagu diputar dan liriknya tersedia, Visor tertutup menampilkan **baris lirik yang sedang dinyanyikan** di tengah, di
 antara sampul (kiri) dan visualizer (kanan); barisnya berganti mengikuti posisi lagu. Tab **Putar** di Visor terbuka
-menampilkan beberapa baris sekaligus. Penanda vertikal mengikuti baris aktif. Dalam mode **Per kata**, kata yang sedang dinyanyikan tampil paling terang; bila sampul tidak tersedia, Visor memakai warna aksen ARCHYT.
+menampilkan beberapa baris sekaligus. Saat baris berganti, lirik bergulir naik dan baris aktif bergeser masuk sambil menjadi lebih terang. Dalam mode **Per kata** dan **Perkiraan**, kata aktif bergerak sedikit naik mengikuti waktunya. Matikan **Animasi jendela** untuk pergantian langsung. Penanda vertikal mengikuti baris aktif. Dalam mode **Per kata**, kata yang sedang dinyanyikan tampil paling terang; bila sampul tidak tersedia, Visor memakai warna aksen ARCHYT.
 
 Sumber lirik, berurutan:
 1. **Berkas `.lrc` bawaan lokal** di `%APPDATA%\ARCHYT\lyrics`, bernama `Artis - Judul.lrc` atau `Judul.lrc`.
