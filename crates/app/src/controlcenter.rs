@@ -38,7 +38,13 @@ fn pxy(lp: LPARAM) -> (f32, f32) {
 const WM_RADIO: u32 = WM_APP + 131;
 const BTN_DISC: u8 = 20;
 const WM_MEDIA: u32 = WM_APP + 132;
-const WM_VALUES: u32 = WM_APP + 133;
+fn slider_level(kind: Kind) -> Option<f32> {
+    match kind {
+        Kind::Display => brightness::latest().map(|v| v as f32 / 100.0),
+        Kind::Sound => Some(audio::latest().level),
+        _ => None,
+    }
+}
 
 type Rect = (f32, f32, f32, f32);
 
@@ -87,6 +93,8 @@ struct Mod {
     vertical: bool,
     cont: Option<ContainerVisual>,
     game_text: Option<ContainerVisual>,
+    level_text: Option<ContainerVisual>,
+    last_percent: Option<u8>,
 }
 
 struct Panel {
@@ -403,6 +411,7 @@ impl Cc {
         self.closing = false;
         self.edit = false;
         if let Some(p) = self.panel.take() {
+            services::register_quick_panel(None);
             let h = p.popup.hwnd;
             drop(p);
             unsafe {
@@ -687,6 +696,7 @@ impl Cc {
 
         let hwnd = popup.hwnd;
         let rect = popup.rect;
+        services::register_quick_panel(Some(hwnd));
         self.panel = Some(Panel { popup, dpi, cell, gap, mods, slots, edit_btn, panels, drag: None, slider: None, w: pw, chip, hover: None, preview: Vec::new(), shift: HashMap::new(), lift: (0.0, 0.0), resize: None, ghost: None });
         if self.edit {
             nacre_platform::input::end_dismiss(hwnd.0 as isize);
@@ -754,8 +764,9 @@ impl Cc {
         let (gt, grc) = (17.0 * dpi, rad + 2.5 * dpi);
         let (gcx, gcy) = (r.0 + r.2 - rad, r.1 + r.3 - rad);
         let grip_box: Rect = (gcx - gt, gcy - gt, grc + 2.0 * gt, grc + 2.0 * gt);
-        let mut m = Mod { placed: *p, rect: r, track: None, fill: None, thumb: vec![], btns: vec![], badge: (r.0 - 6.0 * dpi, r.1 - 6.0 * dpi, 24.0 * dpi, 24.0 * dpi), grip: grip_box, vertical: false, cont: None, game_text: None };
+        let mut m = Mod { placed: *p, rect: r, track: None, fill: None, thumb: vec![], btns: vec![], badge: (r.0 - 6.0 * dpi, r.1 - 6.0 * dpi, 24.0 * dpi, 24.0 * dpi), grip: grip_box, vertical: false, cont: None, game_text: None, level_text: None, last_percent: None };
         let small = p.w == 1 && p.h == 1;
+        let level = slider_level(k);
         match k {
             Kind::GameMode => {
                 if let Ok(text) = self.comp.CreateContainerVisual() {
@@ -775,12 +786,12 @@ impl Cc {
                 let tx = r.0 + (r.2 - tw) / 2.0;
                 let th = (bot - top).max(20.0 * dpi);
                 let _ = self.rrect(c, (tx, top, tw, th), tw / 2.0, Color { A: 45, R: 255, G: 255, B: 255 });
-                let frac = if k == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().level };
+                let frac = level.unwrap_or(0.5);
                 let (kw, kh) = (KNOB.1 * dpi, KNOB.0 * dpi);
                 let ky = (top + th * (1.0 - frac)).clamp(top + kh / 2.0, top + th - kh / 2.0);
                 let fill = self.rrect(c, (tx, ky, tw, (top + th - ky).max(tw)), tw / 2.0, Color { A: 240, R: 255, G: 255, B: 255 });
                 let sym = if k == Kind::Display { Sym::Sun } else { Sym::SpeakerWave };
-                self.symbol(c, sym, px(17.0), WHITE, r.0 + r.2 / 2.0, r.1 + r.3 - 21.0 * dpi, 0.85);
+                self.symbol(c, sym, px(17.0), WHITE, r.0 + 20.0 * dpi, r.1 + r.3 - 21.0 * dpi, 0.85);
                 let mut thumb = Vec::new();
                 let sh = 1.0 * dpi;
                 let [s0, s1, s2] = DROP_IDLE;
@@ -808,7 +819,7 @@ impl Cc {
                 let (tx, ty) = (r.0 + 42.0 * dpi, cy - th / 2.0);
                 let tw = r.2 - 42.0 * dpi - right;
                 let _ = self.rrect(c, (tx, ty, tw, th), th / 2.0, Color { A: 45, R: 255, G: 255, B: 255 });
-                let frac = if k == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().level };
+                let frac = level.unwrap_or(0.5);
                 let (kw, kh) = (KNOB.0 * dpi, KNOB.1 * dpi);
                 let kx = (tx + tw * frac).clamp(tx + kw / 2.0, tx + tw - kw / 2.0);
                 let fill = self.rrect(c, (tx, ty, (kx - tx).max(th), th), th / 2.0, Color { A: 240, R: 255, G: 255, B: 255 });
@@ -936,6 +947,20 @@ impl Cc {
                 self.text(c, title, px(14.0), 600, WHITE, tx, ty, r.2 - d - off - 22.0 * dpi, 1.0);
                 if !status.is_empty() {
                     self.text(c, &status, px(12.0), 400, WHITE, tx, ty + 19.0 * dpi, r.2 - d - off - 22.0 * dpi, 0.65);
+                }
+            }
+        }
+        if m.track.is_some() {
+            if let Ok(label) = self.comp.CreateContainerVisual() {
+                let _ = c.Children().and_then(|children| children.InsertAtTop(&label));
+                let x = r.0 + r.2 - (if m.vertical { 51.0 } else { 60.0 }) * dpi;
+                let y = if m.vertical { r.1 + r.3 - 30.0 * dpi } else { r.1 + 10.0 * dpi };
+                let _ = label.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 });
+                m.level_text = Some(label.clone());
+                if let Some(level) = level {
+                    let percent = (level.clamp(0.0, 1.0) * 100.0).round() as u8;
+                    self.paint_percent(&label, dpi, percent);
+                    m.last_percent = Some(percent);
                 }
             }
         }
@@ -1101,6 +1126,22 @@ impl Cc {
         p.hover = hit;
     }
 
+    fn paint_percent(&mut self, label: &ContainerVisual, dpi: f32, percent: u8) {
+        let _ = label.Children().and_then(|children| children.RemoveAll());
+        self.text(label, &format!("{percent}%"), (14.0 * dpi).round() as i32, 600, WHITE, 0.0, 0.0, 45.0 * dpi, 1.0);
+    }
+
+    fn update_percent(&mut self, i: usize, frac: f32) {
+        let Some(p) = self.panel.as_mut() else { return };
+        let Some(m) = p.mods.get_mut(i) else { return };
+        let percent = (frac.clamp(0.0, 1.0) * 100.0).round() as u8;
+        if m.last_percent == Some(percent) { return; }
+        let Some(label) = m.level_text.clone() else { return };
+        m.last_percent = Some(percent);
+        let dpi = p.dpi;
+        self.paint_percent(&label, dpi, percent);
+    }
+
     fn set_slider(&mut self, i: usize, x: f32, y: f32, commit: bool) {
         let Some(p) = self.panel.as_ref() else { return };
         let Some(m) = p.mods.get(i) else { return };
@@ -1114,6 +1155,7 @@ impl Cc {
             }
         }
         let kind = m.placed.kind;
+        self.update_percent(i, frac);
         if commit {
             match kind {
                 Kind::Display => services::set_brightness(frac),
@@ -1578,18 +1620,18 @@ impl Cc {
         }
     }
 
-    fn update_values(&mut self) {
+    fn update_value(&mut self, kind: Kind) {
         let Some(p) = self.panel.as_ref() else { return };
-        for m in &p.mods {
-            if let (Some(t), Some(f)) = (m.track, &m.fill) {
-                let frac = if m.placed.kind == Kind::Display { brightness::latest().map(|v| v as f32 / 100.0).unwrap_or(0.5) } else { audio::latest().level };
-                if m.vertical {
-                    place_slider_v(f, &m.thumb, t, frac, p.dpi);
-                } else {
-                    place_slider(f, &m.thumb, t, frac, p.dpi);
-                }
-            }
+        let Some(i) = p.mods.iter().position(|m| m.placed.kind == kind) else { return };
+        if p.slider == Some(i) { return; }
+        let m = &p.mods[i];
+        let (Some(t), Some(f), Some(frac)) = (m.track, &m.fill, slider_level(kind)) else { return };
+        if m.vertical {
+            place_slider_v(f, &m.thumb, t, frac, p.dpi);
+        } else {
+            place_slider(f, &m.thumb, t, frac, p.dpi);
         }
+        self.update_percent(i, frac);
     }
 }
 
@@ -1675,10 +1717,6 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
             });
             LRESULT(0)
         }
-        WM_VALUES => {
-            with(|c| c.update_values());
-            LRESULT(0)
-        }
         WM_TIMER if wp.0 == T_CLOSE => {
             with(|c| c.finish_close());
             LRESULT(0)
@@ -1702,6 +1740,11 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let _dispatch = crate::perf::dispatch("ArchytControlCenter", msg);
     match msg {
+        services::WM_VOLUME | services::WM_BRIGHT => {
+            let kind = if msg == services::WM_VOLUME { Kind::Sound } else { Kind::Display };
+            with(|c| c.update_value(kind));
+            LRESULT(0)
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         m if m == WM_CLOSE_CC => {
             close();

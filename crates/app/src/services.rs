@@ -9,6 +9,7 @@ pub const WM_VOLUME: u32 = WM_APP + 20;
 pub const WM_BRIGHT: u32 = WM_APP + 21;
 pub const WM_RADIO: u32 = WM_APP + 22;
 
+static QUICK_PANEL: AtomicIsize = AtomicIsize::new(0);
 static HUD: AtomicIsize = AtomicIsize::new(0);
 static ISLAND: AtomicIsize = AtomicIsize::new(0);
 static AUDIO: OnceLock<Sender<audio::Cmd>> = OnceLock::new();
@@ -22,8 +23,12 @@ pub fn register_island(h: HWND) {
     ISLAND.store(h.0 as isize, Ordering::Relaxed);
 }
 
+pub fn register_quick_panel(hwnd: Option<HWND>) {
+    QUICK_PANEL.store(hwnd.map_or(0, |h| h.0 as isize), Ordering::Relaxed);
+}
+
 fn post_all(msg: u32) {
-    for h in [HUD.load(Ordering::Relaxed), ISLAND.load(Ordering::Relaxed)] {
+    for h in [HUD.load(Ordering::Relaxed), ISLAND.load(Ordering::Relaxed), QUICK_PANEL.load(Ordering::Relaxed)] {
         if h != 0 {
             unsafe {
                 let _ = PostMessageW(Some(HWND(h as *mut _)), msg, WPARAM(0), LPARAM(0));
