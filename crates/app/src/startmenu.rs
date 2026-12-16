@@ -225,7 +225,8 @@ unsafe extern "system" fn win_key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 if WIN_SOLO.swap(false, Ordering::Relaxed) && ctl != 0 {
                     let seq = [send_vk(0xE8, false), send_vk(0xE8, true), send_vk(vk, true)];
                     SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
-                    let _ = PostMessageW(Some(HWND(ctl as *mut _)), WM_WIN_TOGGLE, WPARAM(0), LPARAM(0));
+                    let trigger = if crate::perf::enabled() { k.time as usize } else { 0 };
+                    let _ = PostMessageW(Some(HWND(ctl as *mut _)), WM_WIN_TOGGLE, WPARAM(trigger), LPARAM(0));
                     return LRESULT(1);
                 }
             }
@@ -235,6 +236,7 @@ unsafe extern "system" fn win_key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
 }
 
 unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dispatch = crate::perf::dispatch("ArchytStartKeyCtl", msg);
     match msg {
         WM_WIN_TOGGLE => {
             if let Some(comp) = COMP.with(|c| c.borrow().clone()) {
@@ -243,7 +245,9 @@ unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM)
                     let d = unsafe { GetDpiForSystem() }.max(96) as f32 / 96.0 * prefs::ui_scale();
                     (sw / 2, sh - (64.0 * d) as i32, d)
                 });
+                crate::perf::key_trigger(Some(wp.0 as u32));
                 toggle(&comp, cx, by, dpi);
+                crate::perf::key_trigger(None);
             }
             LRESULT(0)
         }
@@ -276,6 +280,7 @@ pub fn is_open() -> bool {
 }
 
 pub fn hide() {
+    crate::perf::cancel_paint();
     if !OPEN_FLAG.swap(false, Ordering::Relaxed) {
         return;
     }
@@ -344,6 +349,7 @@ fn filter_apps(all: &[App], raw_q: &str) -> Vec<App> {
 }
 
 pub fn show(comp: &Compositor, center_x: i32, bottom_y: i32, dpi: f32) {
+    let _sample = crate::perf::start_sample();
     crate::traymenu::hide();
     crate::controlcenter::close();
     crate::spotlight::close();
@@ -393,9 +399,13 @@ pub fn show(comp: &Compositor, center_x: i32, bottom_y: i32, dpi: f32) {
         s.sel = None;
         s.scroll_row = 0;
         s.hover = None;
+        let phase = crate::perf::mark();
         s.all_apps = merged_apps();
         s.apps = s.all_apps.clone();
+        crate::perf::phase("apps", phase);
+        let phase = crate::perf::mark();
         s.tray = tray::running();
+        crate::perf::phase("tray", phase);
         OPEN_FLAG.store(true, Ordering::Relaxed);
         s.place_and_draw(true);
     });
@@ -625,9 +635,11 @@ impl State {
         if let Some(v) = self.icons.get(&key) {
             return v.clone();
         }
+        let phase = crate::perf::mark();
         let surf = icons::load(path, px)
             .map(|b| icons::fit(b, px as u32))
             .and_then(|b| self.gfx.surface_from_bgra(b.w, b.h, &b.bgra).ok());
+        crate::perf::phase("icons", phase);
         if self.icons.len() > 260 {
             self.icons.clear();
         }
@@ -636,6 +648,7 @@ impl State {
     }
 
     fn place_and_draw(&mut self, animate: bool) {
+        let phase = crate::perf::mark();
         let d = self.dpi;
         let radius = 24.0 * d;
         let look = prefs::look(prefs::Role::Themed);
@@ -651,7 +664,11 @@ impl State {
         let _ = self.popup.set_rect(px, py, wi, hi);
         self.draw_contents(w, h);
         if animate {
+            crate::perf::phase("layout", phase);
+            let show = crate::perf::mark();
             self.popup.show_active();
+            crate::perf::phase("show", show);
+            crate::perf::visible(self.popup.hwnd);
             crate::topmost::request_raise();
             let pop_x = (self.anchor.0 - px).clamp(24, (wi - 24).max(24)) as f32;
             let _ = motion::pop_in(&self.comp, self.popup.root(), Vector3 { X: pop_x, Y: h, Z: 0.0 }, 0.88, 1.02, 0, 220);
@@ -853,6 +870,8 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dispatch = crate::perf::dispatch("ArchytStartMenu", msg);
+    if msg == WM_PAINT { crate::perf::paint(hwnd); }
     match msg {
         WM_DISMISS => {
             hide();

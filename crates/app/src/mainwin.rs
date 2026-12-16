@@ -275,6 +275,7 @@ fn show_menu(hwnd: HWND) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dispatch = crate::perf::dispatch("NacreMain", msg);
     let tc = TASKBAR_CREATED.load(Ordering::Relaxed);
     if tc != 0 && msg == tc {
 
@@ -309,6 +310,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         crate::gamemode::WM_TOGGLE => {crate::gamemode::toggle();LRESULT(0)}
         WM_HOTKEY if crate::gamemode::owns_hotkey(wp.0) => {crate::gamemode::toggle();LRESULT(0)}
+        WM_TIMER if wp.0 == crate::perf::TIMER && crate::perf::enabled() => {
+            crate::perf::heartbeat();
+            LRESULT(0)
+        }
         WM_TIMER if crate::gamemode::timer_live(wp.0) => {
             crate::gamemode::evaluate();
             LRESULT(0)

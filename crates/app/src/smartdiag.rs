@@ -63,7 +63,7 @@ fn window(value: Option<&WindowSnapshot>) -> String {
         w.hwnd,
         w.pid,
         w.class,
-        w.exe,
+        std::path::Path::new(&w.exe).file_name().and_then(|s| s.to_str()),
         r,
         w.is_zoomed,
         w.is_iconic,

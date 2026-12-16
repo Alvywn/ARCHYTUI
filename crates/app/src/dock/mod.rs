@@ -904,11 +904,13 @@ impl Dock {
             revealing: self.revealing,
         };
         let hide = self.off || should_hide(self.opts.mode, &inputs);
+        crate::perf::decision("Deck", self.hwnd, self.opts.mode == Mode::AutoHide, self.screen_rect, inputs, hide);
         self.sync_strip();
         if hide && self.shown {
             self.shown = false;
             self.hide_popups();
             self.set_region(false);
+            crate::perf::animation("Deck", self.hwnd);
             self.animate_stage(self.win.1 as f32 + 8.0);
             timer(self.hwnd, TIMER_HIDEWIN, 320);
             log::line("dock", "sembunyi");
@@ -952,6 +954,7 @@ impl Dock {
             self.card_screen_rect(),
             self.screen_rect,
         );
+        if self.opts.mode == Mode::AutoHide { crate::perf::evaluated("Deck", self.hwnd, self.screen_rect, self.overlap); }
         if self.overlap.fullscreen && crate::prefs::get().above_fullscreen {
             self.overlap.fullscreen = false;
         }
@@ -1572,6 +1575,7 @@ impl Dock {
     }
 
     fn on_down(&mut self, x: f32, y: f32) {
+        crate::perf::deck(self.hwnd, "down", || self.entry_at(x).is_some());
         self.start_open_at_press = launch::is_start_open();
         if let Some((slot, entry)) = self.entry_at(x) {
             let pinned_item = match entry {
@@ -1642,6 +1646,7 @@ impl Dock {
     }
 
     fn on_up(&mut self, x: f32, y: f32) {
+        crate::perf::deck(self.hwnd, "up", || self.press.is_some());
         unsafe {
             let _ = ReleaseCapture();
         }
@@ -1693,6 +1698,7 @@ impl Dock {
         let Some((idx, entry)) = self.entry_at(x) else {
             return;
         };
+        crate::perf::deck(self.hwnd, "action", || true);
         self.hide_popups();
         match entry {
             Entry::Start => {
@@ -2400,12 +2406,20 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCDESTROY { crate::perf::forget(hwnd); }
+    let _dispatch = crate::perf::dispatch("NacreDock", msg);
     if log::smart_diagnostics_enabled()
         && nacre_platform::shell::appbar::is_callback_message(msg)
     {
         crate::smartdiag::event(&format!("Deck-appbar-callback code={:#x}", wp.0));
     }
     match msg {
+        WM_NCHITTEST if crate::perf::enabled() => {
+            // SAFETY: forward the original message unchanged to the default handler.
+            let result = unsafe { DefWindowProcW(hwnd, msg, wp, lp) };
+            crate::perf::deck_hit(hwnd, result.0);
+            result
+        }
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp);
@@ -2432,12 +2446,16 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         }
         WM_LBUTTONDOWN => {
             let (x, y) = xy(lp);
-            with_dock(hwnd, |d| d.on_down(x, y));
+            if with_dock(hwnd, |d| d.on_down(x, y)).is_none() {
+                crate::perf::deck(hwnd, "down-skipped", || false);
+            }
             LRESULT(0)
         }
         WM_LBUTTONUP => {
             let (x, y) = xy(lp);
-            with_dock(hwnd, |d| d.on_up(x, y));
+            if with_dock(hwnd, |d| d.on_up(x, y)).is_none() {
+                crate::perf::deck(hwnd, "up-skipped", || false);
+            }
             LRESULT(0)
         }
         WM_CAPTURECHANGED => {

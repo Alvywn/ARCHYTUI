@@ -1638,6 +1638,7 @@ fn raindrop(comp: &Compositor, thumb: &[SpriteVisual], active: bool) {
 }
 
 unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dispatch = crate::perf::dispatch("ArchytCcCtl", msg);
     match msg {
         WM_RADIO => {
             with(|c| {
@@ -1699,6 +1700,7 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dispatch = crate::perf::dispatch("ArchytControlCenter", msg);
     match msg {
         WM_MOUSEACTIVATE => LRESULT(MA_NOACTIVATE as isize),
         m if m == WM_CLOSE_CC => {
@@ -1841,6 +1843,7 @@ unsafe extern "system" fn panel_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARA
 }
 
 unsafe extern "system" fn gallery_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dispatch = crate::perf::dispatch("ArchytCcGallery", msg);
     match msg {
         WM_MOUSEMOVE => {
             let (x, y) = xy(lp);

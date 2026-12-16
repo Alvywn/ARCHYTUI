@@ -560,6 +560,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
 }
 
 unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    let _dispatch = crate::perf::dispatch("ArchytBarCtl", msg);
     match msg {
         prefs::WM_PREFS => {
             apply_prefs();
@@ -839,6 +840,7 @@ impl Bar {
             revealing: false,
         };
         let hide = should_hide(self.mode, &inputs);
+        crate::perf::decision("Rail", self.popup.hwnd, self.mode == Mode::AutoHide, self.screen_rect, inputs, hide);
         if self.mode == Mode::AutoHide && log::smart_diagnostics_enabled() {
             let diag = overlap::evaluate_on_diagnostic(
                 tracker::external_foreground(),
@@ -863,6 +865,7 @@ impl Bar {
                 log::smart_line("animation bar=Rail event=hide-start duration_ms=90");
                 unsafe { SetTimer(Some(self.popup.hwnd), T_SMART_DIAG_DONE, 110, None); }
             }
+            crate::perf::animation("Rail", self.popup.hwnd);
             self.close_menu();
             self.popup
                 .slide_y(&self.comp, -(self.h as f32 + 4.0 * self.dpi), 0.95, 90);
@@ -898,6 +901,7 @@ impl Bar {
             ),
             self.screen_rect,
         );
+        if self.mode == Mode::AutoHide { crate::perf::evaluated("Rail", self.popup.hwnd, self.screen_rect, ov); }
         if ov.fullscreen && prefs::get().above_fullscreen {
             ov.fullscreen = false;
         }
@@ -2219,6 +2223,8 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn bar_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCDESTROY { crate::perf::forget(hwnd); }
+    let _dispatch = crate::perf::dispatch("ArchytMenuBar", msg);
     if log::smart_diagnostics_enabled()
         && nacre_platform::shell::appbar::is_callback_message(msg)
     {

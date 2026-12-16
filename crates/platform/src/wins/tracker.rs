@@ -9,6 +9,12 @@ use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, WINEVENT_OUTOFCONTEXT, WINEVENT_SKIPOWNPROCESS,
 };
 
+static FOREGROUND_OBSERVER: std::sync::OnceLock<fn(isize, u32)> = std::sync::OnceLock::new();
+
+pub fn observe_foreground(f: fn(isize, u32)) {
+    let _ = FOREGROUND_OBSERVER.set(f);
+}
+
 static FOCUS: Mutex<Option<HashMap<isize, i64>>> = Mutex::new(None);
 static CALLBACKS: Mutex<Vec<fn()>> = Mutex::new(Vec::new());
 static FX_CALLBACKS: Mutex<Vec<fn(u32, isize)>> = Mutex::new(Vec::new());
@@ -82,6 +88,7 @@ unsafe extern "system" fn callback(
         return;
     }
     if event == EVENT_SYSTEM_FOREGROUND {
+        if let Some(observer) = FOREGROUND_OBSERVER.get() { observer(hwnd.0 as isize, _time); }
         focus_map().get_or_insert_with(HashMap::new).insert(hwnd.0 as isize, now_ms());
         EXTERNAL_FG.store(hwnd.0 as isize, Ordering::Relaxed);
     }

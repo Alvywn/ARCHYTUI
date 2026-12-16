@@ -19,6 +19,7 @@ pub mod notch;
 pub mod marker;
 pub mod material;
 pub mod monitor;
+pub mod perf;
 pub mod search;
 pub mod settings;
 pub mod spotlight;

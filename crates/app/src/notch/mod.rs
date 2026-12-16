@@ -2005,6 +2005,7 @@ impl Notch {
         };
         let policy_hide = should_hide(self.vis, &inputs);
         let hide = self.off || policy_hide;
+        crate::perf::decision("Visor", self.hwnd, self.vis == Vis::AutoHide, self.screen_rect, inputs, hide);
         if self.vis == Vis::AutoHide && log::smart_diagnostics_enabled() {
             let diag = overlap::evaluate_on_diagnostic(
                 tracker::external_foreground(),
@@ -2025,6 +2026,7 @@ impl Notch {
                 timer(self.hwnd, T_SMART_DIAG_DONE, 110);
             }
             let y = -(self.size.h + self.body.top_over + 8.0 * self.dpi);
+            crate::perf::animation("Visor", self.hwnd);
             self.body.stage_y(y, 0.95, 90);
             if let Some(sh) = &self.shadow {
                 sh.stage_y(y, 0.95, 90);
@@ -2272,6 +2274,7 @@ impl Notch {
                     self.pill_screen_rect(),
                     self.screen_rect,
                 );
+                if self.vis == Vis::AutoHide { crate::perf::evaluated("Visor", self.hwnd, self.screen_rect, ov); }
                 if ov.fullscreen && crate::prefs::get().above_fullscreen {
                     ov.fullscreen = false;
                 }
@@ -2415,6 +2418,8 @@ fn xy(lp: LPARAM) -> (f32, f32) {
 }
 
 unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
+    if msg == WM_NCDESTROY { crate::perf::forget(hwnd); }
+    let _dispatch = crate::perf::dispatch("ArchytNotch", msg);
     if log::smart_diagnostics_enabled()
         && nacre_platform::shell::appbar::is_callback_message(msg)
     {

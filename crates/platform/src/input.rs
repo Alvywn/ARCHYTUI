@@ -132,6 +132,10 @@ fn replace_owner(popup: isize, notify: isize, msg: u32, cookie: usize, pass_outs
     PASS_OUTSIDE.store(pass_outside, Ordering::Release);
 }
 
+pub fn dismiss_diagnostics() -> (bool, bool) {
+    (POPUP.load(Ordering::Relaxed) != 0, HOOK.load(Ordering::Relaxed) != 0)
+}
+
 pub fn end_dismiss(popup: isize) {
     if popup == 0 {
         return;

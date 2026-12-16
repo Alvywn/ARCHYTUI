@@ -39,6 +39,7 @@ mod macshortcuts;
 mod single_instance;
 mod updates;
 mod smartdiag;
+mod perf;
 
 use nacre_core::visibility::policy::Mode;
 use nacre_platform::{log, shell::taskbar};
@@ -69,6 +70,7 @@ struct Args {
     safe_mode: bool,
     debug_game: bool,
     debug_smart: bool,
+    debug_perf: bool,
     debug_tray: bool,
     game_mode: bool,
     game_mode_auto: bool,
@@ -103,6 +105,7 @@ fn parse_args() -> Args {
         exit_after: v.iter().position(|a| a == "--exit-after").and_then(|i| v.get(i + 1)).and_then(|s| s.parse().ok()),
         safe_mode: v.iter().any(|a| a == "--safe-mode"),
         debug_game: v.iter().any(|a| a == "--debug-game"),
+        debug_perf: v.iter().any(|a| a == "--debug-perf"),
         debug_smart: v.iter().any(|a| a == "--debug-smart"),
         debug_tray: v.iter().any(|a| a == "--debug-tray"),
         game_mode: v.iter().any(|a| a == "--game-mode"),
@@ -221,6 +224,7 @@ fn main() {
     };
 
     let Ok(main_hwnd) = mainwin::create() else { return };
+    perf::init(main_hwnd, args.debug_perf);
     single_instance::listen(event, main_hwnd);
     mainwin::add_tray(main_hwnd);
     updates::init(main_hwnd, args.safe_mode);
@@ -337,6 +341,7 @@ fn main() {
     if let Some(automatic) = game_trigger {
 
         register_game_components();
+        if args.debug_perf { gamemode::register("performance diagnostics", perf::pause, perf::resume); }
         if let Some(demo) = &demo { gamemode::register_demo(demo.hwnd); }
         gamemode::init(main_hwnd, automatic);
     }
@@ -348,6 +353,7 @@ fn main() {
             DispatchMessageW(&msg);
         }
     }
+    perf::shutdown();
     gamemode::shutdown();
     desktop_tiles::shutdown();
     nacre_platform::wins::tracker::set_suspended(true);
