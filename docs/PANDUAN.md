@@ -91,7 +91,7 @@ panggilan** dan **Teks sapaan**.
 
 **Musik & lirik:** selama ada lagu (diputar maupun dijeda), Visor diam melebar dan sedikit turun: sampul kecil dengan
 ikon app pemutarnya (Spotify, browser, Media Player…) di sudutnya, tombol **mundur · putar/jeda · maju** di bawah sampul,
-dan lirik di kanan dengan gaya yang sama seperti tab Putar (baris aktif tebal, baris lain redup dan buram, bergulir naik).
+dan lirik di kanan dengan gaya yang sama seperti tab Putar (baris aktif tebal dengan aksen warna sampul, baris berikutnya tetap jelas, dan baris sebelumnya memudar saat lirik bergulir).
 Tombolnya bisa langsung diklik; diam di atas tombol tidak membuka panel. Diam atau klik di bagian lain membuka panel
 seperti biasa. Lagu tanpa lirik tersinkron menampilkan judul dan artis.
 
@@ -155,7 +155,7 @@ Matikan lewat Pengaturan → Visor → Aktivitas → "Tampilkan unduhan (Store, 
 
 Saat lagu diputar dan liriknya tersedia, Visor tertutup menampilkan **baris lirik yang sedang dinyanyikan** di tengah, di
 antara sampul (kiri) dan visualizer (kanan); barisnya berganti mengikuti posisi lagu. Tab **Putar** di Visor terbuka
-menampilkan lirik besar seperti di atas.
+menampilkan beberapa baris sekaligus. Penanda vertikal mengikuti baris aktif. Dalam mode **Per kata**, kata yang sedang dinyanyikan tampil paling terang; bila sampul tidak tersedia, Visor memakai warna aksen ARCHYT.
 
 Sumber lirik, berurutan:
 1. **Berkas `.lrc` bawaan lokal** di `%APPDATA%\ARCHYT\lyrics`, bernama `Artis - Judul.lrc` atau `Judul.lrc`.

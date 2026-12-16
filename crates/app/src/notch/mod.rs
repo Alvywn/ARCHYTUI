@@ -1474,10 +1474,16 @@ impl Notch {
                 || (previous_line.is_none() && current_line == Some(0));
             self.lyr_idx = idx;
             if self.look.view == View::Compact(state::Activity::Lyrics) {
-                self.swap_lyric();
+                if current_line != previous_line { self.swap_lyric(); }
             } else if self.mode == Mode::Open(Tab::Play)
                 || self.look.view == View::Compact(state::Activity::Player)
             {
+                if let Some((line, word)) = idx {
+                    if current_line == previous_line && self.live_vis.highlight_word(line, word) {
+                        self.schedule_lyric();
+                        return;
+                    }
+                }
                 self.render();
                 if forward {
                     if let Some(sc) = &self.live_vis.lyric_scroll {

@@ -158,6 +158,26 @@ pub struct Live {
     pub lyric: Option<SpriteVisual>,
     pub lyric_scroll: Option<windows::UI::Composition::ContainerVisual>,
     pub lyric_shift: f32,
+    word_line: Option<usize>,
+    words: Vec<(usize, SpriteVisual)>,
+}
+
+impl Live {
+    pub fn highlight_word(&self, line: usize, word: Option<usize>) -> bool {
+        if self.word_line != Some(line) { return false; }
+        for (index, visual) in &self.words {
+            let _ = visual.SetOpacity(word_opacity(*index, word));
+        }
+        true
+    }
+}
+
+fn word_opacity(index: usize, active: Option<usize>) -> f32 {
+    match active {
+        Some(i) if i == index => 1.0,
+        Some(i) if index < i => 0.74,
+        _ => 0.46,
+    }
 }
 
 const ORANGE: [u8; 3] = [255, 159, 10];
@@ -353,6 +373,10 @@ fn current_line(d: &Data) -> String {
     }
 }
 
+fn lyric_ink(d: &Data) -> [u8; 3] {
+    accent_or(d.media.as_ref().and_then(|m| m.tint)).map(|channel| 160 + channel / 3)
+}
+
 fn compact_lyrics(p: &mut Painter, c: &ContainerVisual, f: Frame, d: &Data, live: &mut Live) {
     compact_music(p, c, f, d, live, f.h);
     let left = f.x0 + p.px(12.0 + 20.0 + 10.0);
@@ -361,7 +385,7 @@ fn compact_lyrics(p: &mut Painter, c: &ContainerVisual, f: Frame, d: &Data, live
     let line = current_line(d);
     let shown = p.fit(&line, 13.0, 600, max);
     let th = p.px(13.0) * 1.3;
-    let (_, v) = p.text_v(c, &shown, (left + right) / 2.0, f.h / 2.0 - th / 2.0, 13.0, 600, WHITE, 1.0, Anchor::Center, max + p.px(2.0));
+    let (_, v) = p.text_v(c, &shown, (left + right) / 2.0, f.h / 2.0 - th / 2.0, 13.0, 600, lyric_ink(d), 1.0, Anchor::Center, max + p.px(2.0));
     live.lyric = v;
 }
 
@@ -629,7 +653,7 @@ fn play(p: &mut Painter, c: &ContainerVisual, f: Frame, d: &Data, regions: &mut 
             p.text(c, tr("Tidak diputar"), mx + mw / 2.0, top + h / 2.0 + p.px(8.0), 12.5, 500, WHITE, 0.6, Anchor::Center, mw - p.px(20.0));
         }
     }
-    lyrics_flow(p, c, lx, top, lw, h, d, live, Flow { size: 17.0, pad: 16.0, anchor: 0.30, card: true });
+    lyrics_flow(p, c, lx, top, lw, h, d, live, Flow { size: 19.0, pad: 16.0, anchor: 0.36, card: true });
 }
 
 #[derive(Clone, Copy)]
@@ -677,7 +701,10 @@ fn lyrics_flow(p: &mut Painter, c: &ContainerVisual, x: f32, y: f32, w: f32, h: 
     let (pad, size) = (p.px(fl.pad), fl.size);
     let line_h = p.px(size) * 1.28;
     let gap = p.px(size * 0.53);
-    let maxw = w - 2.0 * pad;
+    let ink = lyric_ink(d);
+    let gutter = if l.synced { p.px(8.0) } else { 0.0 };
+    let left = pad + gutter;
+    let maxw = w - 2.0 * pad - gutter;
     let blocks = |p: &Painter, text: &str| -> Vec<String> {
         let t = if text.is_empty() { "\u{266A}" } else { text };
         nacre_core::notch::typeset::wrap(t, maxw, 3, |s| p.measure(s, size, 700))
@@ -685,16 +712,20 @@ fn lyrics_flow(p: &mut Painter, c: &ContainerVisual, x: f32, y: f32, w: f32, h: 
     if l.synced {
         let active = l.index_at(ly.pos_ms);
         let center = active.unwrap_or(0);
-        let ya = h * fl.anchor;
+        let active_rows = blocks(p, &l.lines[center].text);
+        // Leave space for wrapped lines even in the shorter compact player.
+        let anchor = |rows: usize| (h * fl.anchor).min((h - rows as f32 * line_h).max(0.0));
+        let ya = anchor(active_rows.len());
         let mut drawn: Vec<(usize, f32, Vec<String>)> = Vec::new();
         if center > 0 {
             let prev = blocks(p, &l.lines[center - 1].text);
             let hp = prev.len() as f32 * line_h;
-            live.lyric_shift = hp + gap;
+            live.lyric_shift = hp + gap + anchor(prev.len()) - ya;
             drawn.push((center - 1, ya - gap - hp, prev));
         }
-        let mut yy = ya;
-        for (i, line) in l.lines.iter().enumerate().skip(center) {
+        let mut yy = ya + active_rows.len() as f32 * line_h + gap;
+        drawn.push((center, ya, active_rows));
+        for (i, line) in l.lines.iter().enumerate().skip(center + 1) {
             if yy > h {
                 break;
             }
@@ -705,6 +736,11 @@ fn lyrics_flow(p: &mut Painter, c: &ContainerVisual, x: f32, y: f32, w: f32, h: 
         }
         for (i, top, lines) in drawn {
             let on = active == Some(i);
+            if on {
+                let [r, g, b] = ink;
+                p.rect(&sc, pad, top + p.px(3.0), p.px(2.5), (lines.len() as f32 * line_h - p.px(6.0)).max(p.px(3.0)),
+                       p.px(1.25), Color { A: 220, R: r, G: g, B: b });
+            }
             let words = if on && ly.highlight_mode > 0 {
                 l.words_for_line(i, ly.highlight_mode == 2)
             } else {
@@ -712,18 +748,20 @@ fn lyrics_flow(p: &mut Painter, c: &ContainerVisual, x: f32, y: f32, w: f32, h: 
             };
             if !words.is_empty() {
                 let active_word = l.word_index(i, ly.pos_ms, ly.highlight_mode == 2);
-                let mut wx = pad;
+                live.word_line = Some(i);
+                let mut wx = left;
                 let mut wy = top;
                 for (wi, word) in words.iter().enumerate() {
                     let rendered = format!("{} ", word.text);
                     let width = p.measure(&rendered, size, 700);
-                    if wx > pad && wx + width > pad + maxw {
-                        wx = pad;
+                    if wx > left && wx + width > left + maxw {
+                        wx = left;
                         wy += line_h;
                     }
                     if wy >= top + 3.0 * line_h { break; }
-                    let opacity = if active_word == Some(wi) { 1.0 } else if word.at_ms <= ly.pos_ms { 0.62 } else { 0.38 };
-                    p.text(&sc, &word.text, wx, wy, size, 700, WHITE, opacity, Anchor::Left, maxw + p.px(4.0));
+                    let (_, visual) = p.text_v(&sc, &word.text, wx, wy, size, 700, ink, word_opacity(wi, active_word),
+                                               Anchor::Left, (left + maxw - wx).max(1.0));
+                    if let Some(visual) = visual { live.words.push((wi, visual)); }
                     wx += width;
                 }
                 continue;
@@ -731,9 +769,11 @@ fn lyrics_flow(p: &mut Painter, c: &ContainerVisual, x: f32, y: f32, w: f32, h: 
             for (k, t) in lines.iter().enumerate() {
                 let ty = top + k as f32 * line_h;
                 if on {
-                    p.text(&sc, t, pad, ty, size, 700, WHITE, 1.0, Anchor::Left, maxw + p.px(4.0));
+                    p.text(&sc, t, left, ty, size, 700, ink, 1.0, Anchor::Left, maxw + p.px(4.0));
+                } else if i == center || i == center + 1 {
+                    p.text(&sc, t, left, ty, size, 500, WHITE, 0.64, Anchor::Left, maxw);
                 } else {
-                    p.text_soft(&sc, t, pad, ty, size, 700, WHITE, 0.32, (2.2 * p.dpi).round());
+                    p.text_soft(&sc, t, left, ty, size, 500, WHITE, 0.37, p.dpi.round());
                 }
             }
         }
