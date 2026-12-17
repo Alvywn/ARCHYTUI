@@ -701,6 +701,9 @@ const EN: &[(&str, &str)] = &[
     ("Pintar", "Smart"),
     ("Funnel", "Funnel"),
     ("Tanpa animasi", "None"),
+    ("Klik lagi untuk tidur", "Click again to sleep"),
+    ("Klik lagi untuk mulai ulang", "Click again to restart"),
+    ("Klik lagi untuk mematikan", "Click again to shut down"),
     ("Tidur sekarang?", "Sleep now?"),
     (
         "Mulai ulang komputer sekarang?",

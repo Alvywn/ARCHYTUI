@@ -1,3 +1,4 @@
+use crate::power::Power;
 use crate::dock::menu::{Item, Menu, MENU_CLOSE, MENU_PICK};
 use crate::popup::Popup;
 use crate::strip::Strip;
@@ -87,6 +88,7 @@ struct Bar {
     hidden: Vec<isize>,
     menu: Menu,
     open: Option<u32>,
+    pending_power: Option<Power>,
     hover: Option<u32>,
     tracking: bool,
     wifi: Option<bool>,
@@ -555,6 +557,7 @@ fn create(comp: &Compositor) -> windows_core::Result<Box<Bar>> {
         hidden: vec![],
         menu,
         open: None,
+        pending_power: None,
         hover: None,
         tracking: false,
         wifi: None,
@@ -1844,6 +1847,7 @@ impl Bar {
     }
 
     fn open_menu(&mut self, id: u32) {
+        if self.open != Some(id) { self.pending_power = None; }
         let items = self.menu_items(id);
         log::line("menubar", &format!("buka menu {id}: {} item", items.len()));
         let Some((x, _)) = self.rect_of(id) else {
@@ -1862,6 +1866,7 @@ impl Bar {
     }
 
     fn close_menu(&mut self) {
+        self.pending_power = None;
         self.menu.hide();
         self.open = None;
         self.update_capsule();
@@ -1884,6 +1889,10 @@ impl Bar {
 
     fn menu_items_raw(&self, id: u32) -> Vec<Item> {
         let a = |id: usize, label: &str| Item::action(id, label, true);
+        let power_row = |id, power: Power, label| {
+            let text = if self.pending_power == Some(power) { power.hint() } else { prefs::tr(label) };
+            Item::action(id, text, true).keep_open()
+        };
         if (NATIVE0..NATIVE0 + 20).contains(&id) {
             let tops = nacre_platform::menus::read(self.native_hwnd)
                 .unwrap_or_else(|| self.native.clone());
@@ -1994,9 +2003,9 @@ impl Bar {
                 a(106, &prefs::tr("Overview")).with_accel("Ctrl+↑"),
                 a(104, &prefs::tr("Paksa Keluar…")),
                 Item::separator(),
-                a(110, &prefs::tr("Tidur")),
-                a(111, &prefs::tr("Mulai Ulang…")),
-                a(112, &prefs::tr("Matikan…")),
+                power_row(110, Power::Sleep, "Tidur"),
+                power_row(111, Power::Restart, "Mulai Ulang…"),
+                power_row(112, Power::Shutdown, "Matikan…"),
                 Item::separator(),
                 a(113, &prefs::tr("Kunci Layar")),
                 a(114, &prefs::tr("Keluar…")),
@@ -2100,6 +2109,23 @@ impl Bar {
     }
 
     fn pick(&mut self, cmd: usize) {
+        let power = match cmd {
+            110 => Some(Power::Sleep),
+            111 => Some(Power::Restart),
+            112 => Some(Power::Shutdown),
+            _ => None,
+        };
+        if let Some(action) = power {
+            if self.open == Some(LOGO) {
+                if action.confirm(&mut self.pending_power) {
+                    self.close_menu();
+                    action.execute();
+                } else {
+                    self.open_menu(LOGO);
+                }
+            }
+            return;
+        }
         self.close_menu();
         if cmd >= NATIVE_CMD {
             nacre_platform::menus::invoke(self.native_hwnd, (cmd - NATIVE_CMD) as u32);
@@ -2113,13 +2139,6 @@ impl Bar {
             104 => launch::run("taskmgr.exe", ""),
             105 => crate::launchpad::toggle(),
             106 => crate::mission::toggle(),
-            110 => confirm_power(
-                "Tidur sekarang?",
-                "rundll32.exe",
-                "powrprof.dll,SetSuspendState 0,1,0",
-            ),
-            111 => confirm_power("Mulai ulang komputer sekarang?", "shutdown.exe", "/r /t 0"),
-            112 => confirm_power("Matikan komputer sekarang?", "shutdown.exe", "/s /t 0"),
             113 => launch::run("rundll32.exe", "user32.dll,LockWorkStation"),
             114 => confirm_power("Keluar dari akun sekarang?", "shutdown.exe", "/l"),
             800 | 801 => {

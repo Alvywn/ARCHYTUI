@@ -11,7 +11,8 @@ use nacre_ui::glass::{GlassParams, Tier};
 use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
-use windows::core::{w, HSTRING};
+use windows::core::w;
+use crate::power::Power;
 use windows::UI::Color;
 use windows::UI::Composition::{CompositionDrawingSurface, CompositionStretch, Compositor, ContainerVisual, SpriteVisual};
 use windows::Win32::Foundation::{HINSTANCE, HWND, LPARAM, LRESULT, WPARAM};
@@ -58,9 +59,7 @@ enum Hit {
     WinSettings,
     ArchytSettings,
     Lock,
-    Sleep,
-    Restart,
-    Shutdown,
+    Power(Power),
 }
 
 struct Content {
@@ -81,6 +80,7 @@ struct State {
     sel: Option<usize>,
     scroll_row: usize,
     hover: Option<Hit>,
+    pending_power: Option<Power>,
     hits: Vec<(Rect, Hit)>,
     icons: HashMap<String, Option<CompositionDrawingSurface>>,
     content: Option<std::sync::mpsc::Receiver<Content>>,
@@ -296,6 +296,7 @@ pub fn hide() {
     }
     with(|s| {
         input::end_dismiss(s.popup.hwnd.0 as isize);
+        s.pending_power = None;
         s.query.clear();
         s.sel = None;
         s.popup.hide();
@@ -397,6 +398,7 @@ pub fn show(comp: &Compositor, center_x: i32, bottom_y: i32, dpi: f32) {
                 sel: None,
                 scroll_row: 0,
                 hover: None,
+                pending_power: None,
                 hits: Vec::new(),
                 icons: HashMap::new(),
                 content: None,
@@ -409,6 +411,7 @@ pub fn show(comp: &Compositor, center_x: i32, bottom_y: i32, dpi: f32) {
     with(|s| {
         s.dpi = dpi;
         s.anchor = (center_x, bottom_y);
+        s.pending_power = None;
         s.query.clear();
         s.sel = None;
         s.scroll_row = 0;
@@ -563,16 +566,6 @@ fn fit_text(text: &str, style: &Style, max_w: f32) -> String {
         }
     }
     text.chars().take(1).collect()
-}
-
-fn confirm_power(question: &'static str, file: &'static str, params: &'static str) {
-    let q = prefs::tr(question).to_string();
-    std::thread::spawn(move || unsafe {
-        let r = MessageBoxW(None, &HSTRING::from(q), w!("ARCHYT"), MB_YESNO | MB_ICONQUESTION | MB_SETFOREGROUND | MB_TOPMOST);
-        if r == IDYES {
-            launch::run(file, params);
-        }
-    });
 }
 
 impl State {
@@ -882,7 +875,11 @@ impl State {
             ("\u{E71D}", "ARCHYT", Hit::ArchytSettings),
         ];
         let mut qx = 16.0 * d;
+        if let Some(action) = self.pending_power {
+            self.text(&content, action.hint(), 12.0 * d, 600, fg, qx, fy + 8.0 * d, 0, 1.0, None);
+        }
         for (gl, lbl, hk) in quick {
+            if self.pending_power.is_some() { break; }
             let st = Style { px: (11.5 * d).round() as i32, weight: 500 };
             let tw = measure(lbl, &st).0 as f32;
             let bw = 32.0 * d + tw + 10.0 * d;
@@ -898,14 +895,14 @@ impl State {
 
         let powers = [
             ("\u{E72E}", Hit::Lock, false),
-            ("\u{E708}", Hit::Sleep, false),
-            ("\u{E777}", Hit::Restart, false),
-            ("\u{E7E8}", Hit::Shutdown, true),
+            ("\u{E708}", Hit::Power(Power::Sleep), false),
+            ("\u{E777}", Hit::Power(Power::Restart), false),
+            ("\u{E7E8}", Hit::Power(Power::Shutdown), true),
         ];
         let mut px_btn = w - 16.0 * d - 32.0 * d;
         for (gl, hk, warn) in powers.into_iter().rev() {
             let pr: Rect = (px_btn, fy, 32.0 * d, 32.0 * d);
-            let hovered = self.hover == Some(hk);
+            let hovered = self.hover == Some(hk) || self.pending_power.is_some_and(|p| hk == Hit::Power(p));
             if hovered {
                 let c = if warn { Color { A: 210, R: 255, G: 59, B: 48 } } else { soft_bg(36) };
                 let _ = self.rr(&content, pr, 10.0 * d, c);
@@ -1022,6 +1019,13 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
         WM_LBUTTONUP => {
             let (x, y) = xy(lp);
             let act = with(|s| s.hit_at(x, y)).flatten();
+            if !matches!(act, Some(Hit::Power(_))) {
+                with(|s| {
+                    if s.pending_power.take().is_some() {
+                        s.draw_contents(s.popup.rect.2 as f32, s.popup.rect.3 as f32);
+                    }
+                });
+            }
             match act {
                 Some(Hit::Search) => {
                     let _ = SetForegroundWindow(hwnd);
@@ -1078,17 +1082,18 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
                     hide();
                     launch::run("rundll32.exe", "user32.dll,LockWorkStation");
                 }
-                Some(Hit::Sleep) => {
-                    hide();
-                    confirm_power("Tidur sekarang?", "rundll32.exe", "powrprof.dll,SetSuspendState 0,1,0");
-                }
-                Some(Hit::Restart) => {
-                    hide();
-                    confirm_power("Mulai ulang komputer sekarang?", "shutdown.exe", "/r /t 0");
-                }
-                Some(Hit::Shutdown) => {
-                    hide();
-                    confirm_power("Matikan komputer sekarang?", "shutdown.exe", "/s /t 0");
+                Some(Hit::Power(action)) => {
+                    let confirmed = with(|s| {
+                        if action.confirm(&mut s.pending_power) {
+                            return true;
+                        }
+                        s.draw_contents(s.popup.rect.2 as f32, s.popup.rect.3 as f32);
+                        false
+                    });
+                    if confirmed == Some(true) {
+                        hide();
+                        action.execute();
+                    }
                 }
                 None => {}
             }

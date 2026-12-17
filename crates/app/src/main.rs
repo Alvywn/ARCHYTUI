@@ -8,6 +8,7 @@ mod desktop_tiles;
 mod fx;
 mod gamemode;
 mod hud;
+mod power;
 mod prefs;
 mod recovery;
 mod settings_bundle;
