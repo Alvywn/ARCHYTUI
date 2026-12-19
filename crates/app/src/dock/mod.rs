@@ -841,12 +841,13 @@ impl Dock {
     }
 
     fn interacting(&self) -> bool {
-        self.tracking
-            || self.preview_hover
-            || self.menu_open
-            || self.dragging.is_some()
-            || self.grace
-            || crate::startmenu::is_open()
+        let active = self.menu_open || self.dragging.is_some() || crate::startmenu::is_open();
+        nacre_core::visibility::policy::deck_interacting(
+            self.opts.mode,
+            self.overlap.fullscreen,
+            active,
+            self.tracking || self.preview_hover || self.grace,
+        )
     }
 
     fn card_screen_rect(&self) -> (i32, i32, i32, i32) {
@@ -969,7 +970,10 @@ impl Dock {
         if self.overlap.fullscreen && crate::prefs::get().above_fullscreen {
             self.overlap.fullscreen = false;
         }
-        if refresh_visibility || previous != self.overlap { self.update_visibility(); }
+        // A menu or drag may have ended while the foreground frame stayed fullscreen.
+        if refresh_visibility || previous != self.overlap || (self.overlap.fullscreen && self.shown) {
+            self.update_visibility();
+        }
     }
 
     fn rebuild(&mut self) {

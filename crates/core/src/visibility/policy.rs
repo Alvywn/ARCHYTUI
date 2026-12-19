@@ -30,6 +30,12 @@ pub fn follow_rail_reveal(mode: Mode, monitor: crate::monitor::MonitorRect, rail
     mode == Mode::AutoHide && rail == Some(monitor)
 }
 
+/// Hover and its leave delay keep the Deck usable over ordinary windows.
+/// In smart fullscreen only an active operation keeps it open.
+pub fn deck_interacting(mode: Mode, fullscreen: bool, active: bool, hovering_or_grace: bool) -> bool {
+    active || (hovering_or_grace && !(mode == Mode::AutoHide && fullscreen))
+}
+
 pub fn should_hide(mode: Mode, i: &Inputs) -> bool {
     if i.revealing {
         return false;
@@ -53,6 +59,20 @@ mod tests {
 
     fn i() -> Inputs {
         Inputs::default()
+    }
+
+    #[test]
+    fn smart_deck_hides_on_fullscreen_with_stationary_pointer() {
+        let hide = |fullscreen, active| should_hide(Mode::AutoHide, &Inputs {
+            fullscreen,
+            overlapped: true,
+            interacting: deck_interacting(Mode::AutoHide, fullscreen, active, true),
+            ..i()
+        });
+        assert!(!hide(false, false));
+        assert!(hide(true, false));
+        assert!(!hide(true, true));
+        assert!(deck_interacting(Mode::Always, true, false, true));
     }
 
     #[test]
