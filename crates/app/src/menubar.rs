@@ -130,6 +130,10 @@ fn publish_pointer_reveal(monitor: Option<MonitorRect>) {
     }
 }
 
+pub(crate) fn toggle_quick_panel() {
+    crate::controlcenter::toggle(with_bar(|bar| bar.h).unwrap_or(0));
+}
+
 fn with_bar<R>(f: impl FnOnce(&mut Bar) -> R) -> Option<R> {
     BAR.with(|c| {
         c.try_borrow_mut()

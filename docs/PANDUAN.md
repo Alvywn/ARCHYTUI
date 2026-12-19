@@ -371,7 +371,8 @@ Aktifkan **Pengaturan → Widget desktop → Ubin desktop**, lalu pilih **Tambah
 
 | Pintasan | Aksi |
 |---|---|
-| `Ctrl+Space` | Quick Search |
+| `Ctrl+Space`, `Win+Q`, `Win+S` | Quick Search |
+| `Win+A` | Quick Panel |
 | `Ctrl+Shift+Space` | Apps |
 | `Ctrl+↑` | Overview |
 | `Alt+Tab` | Pengalih ARCHYT (hanya saat Scene aktif) |

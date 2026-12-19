@@ -8,7 +8,7 @@ use nacre_platform::tray::{self, TrayApp};
 use nacre_platform::{input, launch, sys};
 use nacre_ui::gfx::Gfx;
 use nacre_ui::glass::{GlassParams, Tier};
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::collections::{HashMap, HashSet};
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use windows::core::w;
@@ -31,6 +31,7 @@ const WM_APPS_READY: u32 = WM_APP + 156;
 const WM_WIN_TOGGLE: u32 = WM_APP + 157;
 const WM_WIN_HIDE: u32 = WM_APP + 158;
 const WM_HOOK_KEY: u32 = WM_APP + 159;
+const WM_WIN_PANEL: u32 = WM_APP + 162;
 const WM_CONTENT_READY: u32 = WM_APP + 160;
 const WM_MOUSELEAVE_START: u32 = 0x02A3;
 const COLS: usize = 4;
@@ -91,6 +92,8 @@ struct State {
 
 thread_local! {
     static STATE: RefCell<Option<State>> = const { RefCell::new(None) };
+    static SHORTCUT_KEYS: Cell<u8> = const { Cell::new(0) };
+    static MASK_WIN_RELEASE: Cell<bool> = const { Cell::new(false) };
     static COMP: RefCell<Option<Compositor>> = const { RefCell::new(None) };
 }
 
@@ -135,6 +138,8 @@ pub fn resume_after_game() {
 }
 
 pub fn shutdown() {
+    SHORTCUT_KEYS.set(0);
+    MASK_WIN_RELEASE.set(false);
     let h = KEY_HOOK.swap(0, Ordering::Relaxed);
     if h != 0 {
         unsafe {
@@ -188,6 +193,30 @@ unsafe extern "system" fn win_key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
             let is_win = vk == 0x5B || vk == 0x5C;
             let ctl = KEY_CTL.load(Ordering::Relaxed);
 
+            let bit = match vk {
+                0x51 => 1, // Q
+                0x53 => 2, // S
+                0x41 => 4, // A
+                _ => 0,
+            };
+            if SHORTCUT_KEYS.get() & bit != 0 {
+                if up {
+                    SHORTCUT_KEYS.set(SHORTCUT_KEYS.get() & !bit);
+                }
+                return LRESULT(1);
+            }
+            if down && bit != 0 && ctl != 0 && WIN_HELD.load(Ordering::Relaxed)
+                && GetAsyncKeyState(VK_CONTROL.0 as i32) >= 0
+                && GetAsyncKeyState(VK_SHIFT.0 as i32) >= 0
+                && GetAsyncKeyState(VK_MENU.0 as i32) >= 0
+                && PostMessageW(Some(HWND(ctl as *mut _)), WM_WIN_PANEL, WPARAM(vk as usize), LPARAM(0)).is_ok()
+            {
+                WIN_SOLO.store(false, Ordering::Relaxed);
+                SHORTCUT_KEYS.set(SHORTCUT_KEYS.get() | bit);
+                MASK_WIN_RELEASE.set(true);
+                return LRESULT(1);
+            }
+
             if vk == VK_ESCAPE.0 && down && crate::traymenu::is_open() && !OPEN_FLAG.load(Ordering::Relaxed) {
                 if ctl != 0 {
                     let _ = PostMessageW(Some(HWND(ctl as *mut _)), WM_WIN_HIDE, WPARAM(0), LPARAM(0));
@@ -232,9 +261,11 @@ unsafe extern "system" fn win_key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
                 WIN_SOLO.store(false, Ordering::Relaxed);
             } else if is_win && up {
                 WIN_HELD.store(false, Ordering::Relaxed);
-                if WIN_SOLO.swap(false, Ordering::Relaxed) && ctl != 0 {
+                let solo = WIN_SOLO.swap(false, Ordering::Relaxed);
+                if (MASK_WIN_RELEASE.replace(false) || solo) && ctl != 0 {
                     let seq = [send_vk(0xE8, false), send_vk(0xE8, true), send_vk(vk, true)];
                     SendInput(&seq, std::mem::size_of::<INPUT>() as i32);
+                    if !solo { return LRESULT(1); }
                     let trigger = if crate::perf::enabled() { k.time as usize } else { 0 };
                     let _ = PostMessageW(Some(HWND(ctl as *mut _)), WM_WIN_TOGGLE, WPARAM(trigger), LPARAM(0));
                     return LRESULT(1);
@@ -248,6 +279,19 @@ unsafe extern "system" fn win_key_proc(code: i32, wp: WPARAM, lp: LPARAM) -> LRE
 unsafe extern "system" fn ctl_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let _dispatch = crate::perf::dispatch("ArchytStartKeyCtl", msg);
     match msg {
+        WM_WIN_PANEL => {
+            if !crate::gamemode::is_active() {
+                match wp.0 {
+                    0x41 => {
+                        spotlight::close();
+                        crate::menubar::toggle_quick_panel();
+                    }
+                    0x51 | 0x53 => spotlight::toggle(),
+                    _ => {}
+                }
+            }
+            LRESULT(0)
+        }
         WM_WIN_TOGGLE => {
             if let Some(comp) = COMP.with(|c| c.borrow().clone()) {
                 let (cx, by, dpi) = crate::dock::start_anchor().unwrap_or_else(|| {
