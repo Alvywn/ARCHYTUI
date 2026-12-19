@@ -220,6 +220,9 @@ impl GlassPanel {
     pub fn window_visible(root: &ContainerVisual, visible: bool) {
         PANELS.with_borrow(|list| {
             for panel in list.iter().filter_map(std::rc::Weak::upgrade) {
+                if panel.hidden.get() != visible {
+                    continue;
+                }
                 let mut ancestor = panel.glass.Parent();
                 while let Ok(parent) = ancestor {
                     if parent == *root {
@@ -482,10 +485,11 @@ impl PanelState {
         self.legacy.set(GlassParams{radius,..self.legacy.get()});
         let radius=self.radius(radius);
         let comp = &self.comp;
+        // StartAnimation snapshots the template for each target property.
+        let a = comp.CreateSpringScalarAnimation()?;
+        a.SetDampingRatio(ratio)?;
+        a.SetPeriod(TimeSpan { Duration: period_ms as i64 * 10_000 })?;
         let go = |obj: &CompositionObject, prop: &str, v: f32| -> Result<()> {
-            let a = comp.CreateSpringScalarAnimation()?;
-            a.SetDampingRatio(ratio)?;
-            a.SetPeriod(TimeSpan { Duration: period_ms as i64 * 10_000 })?;
             a.SetFinalValue(&PropertyValue::CreateSingle(v)?.cast::<windows::Foundation::IReference<f32>>()?)?;
             obj.StartAnimation(&HSTRING::from(prop), &a)
         };

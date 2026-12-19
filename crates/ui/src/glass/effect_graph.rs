@@ -7,7 +7,7 @@ use windows::Win32::System::WinRT::Graphics::Direct2D::{
     IGraphicsEffectD2D1Interop, IGraphicsEffectD2D1Interop_Impl, GRAPHICS_EFFECT_PROPERTY_MAPPING,
 };
 use windows::UI::Composition::{
-    CompositionEffectBrush, CompositionEffectSourceParameter, Compositor,
+    CompositionEffectBrush, CompositionEffectFactory, CompositionEffectSourceParameter, Compositor,
 };
 use windows_core::{implement, Interface, Result, GUID, HSTRING, PCWSTR};
 
@@ -64,15 +64,44 @@ fn prop_f32(v: f32) -> Result<IPropertyValue> {
 fn prop_u32(v: u32) -> Result<IPropertyValue> {
     PropertyValue::CreateUInt32(v)?.cast()
 }
-pub fn backdrop_blur_brush(comp: &Compositor, blur_sigma: f32, saturation: f32) -> Result<CompositionEffectBrush> {
-    let blur_sigma = blur_sigma.clamp(0.5, 100.0);
-    let saturation = saturation.clamp(0.0, 2.0);
-    const SRC: &str = "backdrop";
-    let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from(SRC))?.cast()?;
-    let blur = D2dEffect::make(CLSID_D2D1GaussianBlur, vec![prop_f32(blur_sigma)?, prop_u32(0)?, prop_u32(1)?], vec![source]);
+const BACKDROP: &str = "backdrop";
+
+struct BlurFactory {
+    owner: Compositor,
+    sigma: f32,
+    saturation: f32,
+    factory: CompositionEffectFactory,
+}
+
+thread_local! {
+    static BLUR_FACTORIES: RefCell<std::collections::VecDeque<BlurFactory>> =
+        const { RefCell::new(std::collections::VecDeque::new()) };
+}
+
+fn blur_factory(comp: &Compositor, sigma: f32, saturation: f32) -> Result<CompositionEffectFactory> {
+    if let Some(factory) = BLUR_FACTORIES.with_borrow(|cache| {
+        cache.iter().find(|entry| entry.owner == *comp && entry.sigma == sigma && entry.saturation == saturation)
+            .map(|entry| entry.factory.clone())
+    }) {
+        return Ok(factory);
+    }
+    let source: IGraphicsEffectSource = CompositionEffectSourceParameter::Create(&HSTRING::from(BACKDROP))?.cast()?;
+    let blur = D2dEffect::make(CLSID_D2D1GaussianBlur, vec![prop_f32(sigma)?, prop_u32(0)?, prop_u32(1)?], vec![source]);
     let sat = D2dEffect::make(CLSID_D2D1Saturation, vec![prop_f32(saturation)?], vec![blur.cast()?]);
-    let brush = comp.CreateEffectFactory(&sat)?.CreateBrush()?;
-    brush.SetSourceParameter(&HSTRING::from(SRC), &comp.CreateBackdropBrush()?)?;
+    let factory = comp.CreateEffectFactory(&sat)?;
+    BLUR_FACTORIES.with_borrow_mut(|cache| {
+        if cache.len() == 8 {
+            cache.pop_front();
+        }
+        cache.push_back(BlurFactory { owner: comp.clone(), sigma, saturation, factory: factory.clone() });
+    });
+    Ok(factory)
+}
+
+pub fn backdrop_blur_brush(comp: &Compositor, blur_sigma: f32, saturation: f32) -> Result<CompositionEffectBrush> {
+    let factory = blur_factory(comp, blur_sigma.clamp(0.5, 100.0), saturation.clamp(0.0, 2.0))?;
+    let brush = factory.CreateBrush()?;
+    brush.SetSourceParameter(&HSTRING::from(BACKDROP), &comp.CreateBackdropBrush()?)?;
     Ok(brush)
 }
 
