@@ -226,11 +226,16 @@ impl MaterialParams {
         body
     }
 }
-/// Companion pastel palette derived from the user's accent. A dark surface
-/// retains a darker shade so its existing light labels remain readable.
+/// Mix display-channel values without introducing platform-specific colour types.
+pub fn mix(base: Rgb, tint: Rgb, amount: u8) -> Rgb {
+    let weight = u32::from(amount);
+    std::array::from_fn(|i| {
+        ((u32::from(base[i]) * (255 - weight) + u32::from(tint[i]) * weight + 127) / 255) as u8
+    })
+}
+
 pub fn pastel(accent: Rgb, dark: bool) -> Rgb {
-    let base = if dark { 24 } else { 255 };
-    accent.map(|channel| ((u16::from(channel) + 3 * base) / 4) as u8)
+    if dark { mix([32, 28, 48], accent, 49) } else { mix([255, 249, 242], accent, 45) }
 }
 
 /// Premultiplied white grain, generated once when a compositor first needs it.

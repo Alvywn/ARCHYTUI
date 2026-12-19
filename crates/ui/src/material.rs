@@ -97,21 +97,24 @@ pub fn preview_panel(
 impl Appearance {
     pub fn colors(self, dark: bool) -> nacre_core::material::ContrastColors {
         let tone = self.material.fill.rgb(self.accent);
-        let fill = if self.material.style == Style::Pixel {
-            let base = if dark { 20 } else { 242 };
-            tone.map(|v| ((u16::from(v) + 2 * base) / 3) as u8)
-        } else if self.material.style == Style::Glow {
-            tone.map(|v| v.min(40))
-        } else if self.material.style == Style::AcrylicThick {
-            let base = if dark { 18 } else { 240 };
-            tone.map(|v| ((u16::from(v) + 4 * base) / 5) as u8)
-        } else {
-            nacre_core::material::pastel(tone, dark)
+        use nacre_core::material::{mix, pastel};
+        let fill = match self.material.style {
+            Style::Pixel => {
+                let base = if dark { [22, 30, 54] } else { [248, 236, 202] };
+                mix(base, tone, 38)
+            }
+            Style::Glow => mix(mix([12, 13, 27], tone, 18), self.accent, 17),
+            Style::AcrylicThick => {
+                let base = if dark { [31, 39, 48] } else { [228, 237, 241] };
+                mix(base, tone, 26)
+            }
+            _ => pastel(tone, dark),
         };
-        let fg = if dark || self.material.style == Style::Glow {
-            [255; 3]
-        } else {
-            [24; 3]
+        let fg = if dark || self.material.style == Style::Glow { [248, 246, 255] } else { [29, 30, 44] };
+        let outline = match self.material.style {
+            Style::Glow => mix(self.accent, [238, 232, 255], 85),
+            Style::Pixel => mix(if dark { [183, 239, 202] } else { [53, 44, 77] }, self.accent, 36),
+            _ => mix(if dark { [190, 197, 221] } else { [83, 81, 100] }, tone, 28),
         };
         nacre_core::material::enforce_contrast(
             fill,
@@ -122,11 +125,7 @@ impl Appearance {
             },
             fg,
             fg,
-            if self.material.style == Style::Glow {
-                self.accent
-            } else {
-                [255; 3]
-            },
+            outline,
         )
     }
 
@@ -144,7 +143,11 @@ impl Appearance {
         p.rim = color(colors.outline, 255);
         p.blur_sigma = f32::from(self.material.blur);
         p.saturation = 1.0;
-        p.highlight = 0.;
+        p.highlight = match self.material.style {
+            Style::FrostedPastel => 0.44,
+            Style::AcrylicThick => 0.22,
+            _ => 0.0,
+        };
         p.liquify = false;
         p
     }
