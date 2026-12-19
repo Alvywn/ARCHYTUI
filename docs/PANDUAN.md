@@ -225,6 +225,9 @@ Bila ada app yang sedang memakai **mikrofon** (titik oranye) atau **kamera** (ti
 
 `Ctrl+Space` atau ikon kaca pembesar di Rail. Quick Search muncul memudar sebagai kapsul "Quick Search Search". Arahkan kursor ke atasnya: kapsul memendek dan empat tombol bulat muncul di kanan (Apps, Berkas, Aksi, Papan Klip); menunjuk sebuah tombol menampilkan nama mode dan pintasannya di kapsul. Memilih mode membuat kapsul melebar menelan tombol, lalu panel tumbuh ke bawah dan isinya memudar masuk. Begitu Anda mengetik, kapsul berubah menjadi panel hasil.
 
+Quick Search juga dapat mengonversi satuan secara lokal. Ketik `2,5 km ke m`, `1 lb to kg`, atau `32 F ke C`, lalu tekan Enter untuk menyalin hasilnya. Satuan yang tersedia adalah mm, cm, m, km, in, ft, mi, g, kg, lb, C, dan F.
+
+
 **Mencari:** ketik nama aplikasi (fuzzy, inisial didukung), ekspresi hitung seperti `12*(3+4)`, nama berkas, atau nama aksi. Hasil dikelompokkan: kalkulator, aplikasi, aksi, berkas, lalu baris **Cari di web**. Chip **Aplikasi / Berkas Saya / Aksi** di bawah kolom input menyaring jenis hasil. Panah atas/bawah memilih, `Enter` membuka, `Esc` membersihkan input lalu menutup. Baris web membuka Google di browser Anda **hanya bila dipilih**; ARCHYT sendiri tidak mengirim apa pun lewat jaringan.
 
 **Empat mode** (tombol bulat, atau `Ctrl+1` sampai `Ctrl+4`, yang berlaku di mana saja di Quick Search):

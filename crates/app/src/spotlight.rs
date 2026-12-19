@@ -83,6 +83,7 @@ enum Filter {
 enum RKind {
     App,
     Calc,
+    Conversion,
     Web,
     Action(usize),
     File,
@@ -914,6 +915,15 @@ impl Spot {
                 }
                 let f = self.filter;
                 if f.is_none() {
+                    if let Some(result) = nacre_core::units::convert(&q) {
+                        self.rows.push(Row {
+                            kind: RKind::Conversion,
+                            title: result.clone(),
+                            sub: prefs::tr("Konversi satuan - Enter untuk menyalin").to_string(),
+                            path: result,
+                        });
+                        return;
+                    }
                     if let Some(v) = search::eval(&q) {
                         self.rows.push(Row {
                             kind: RKind::Calc,
@@ -1115,6 +1125,9 @@ impl Spot {
     fn request_files(&mut self) {
         self.cancel_file_search();
         self.files.clear();
+        if self.mode == Mode::Search && self.filter.is_none() && nacre_core::units::convert(&self.query).is_some() {
+            return;
+        }
         if !(self.mode == Mode::Files || (self.mode == Mode::Search && matches!(self.filter, None | Some(Filter::Files))))
             || self.query.trim().chars().take(2).count() < 2 { return; }
 
@@ -2262,7 +2275,7 @@ impl Spot {
                         self.sprite(area, &s, icx - ic / 2.0, icy - ic / 2.0, ic, ic, 1.0);
                     }
                 }
-                RKind::Calc => {
+                RKind::Calc | RKind::Conversion => {
                     self.rect(
                         area,
                         (icx - ic / 2.0, icy - ic / 2.0, ic, ic),
@@ -2422,7 +2435,7 @@ impl Spot {
             RKind::App | RKind::Web | RKind::File => Run::Open(r.path),
             RKind::Calc => Run::Nothing,
             RKind::Action(i) => Run::Action(ACTIONS[i].id),
-            RKind::Clip => Run::Copy(r.path),
+            RKind::Clip | RKind::Conversion => Run::Copy(r.path),
             RKind::ClipImage(_) => Run::Nothing,
         }
     }

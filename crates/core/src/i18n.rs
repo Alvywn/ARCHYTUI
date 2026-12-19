@@ -367,6 +367,7 @@ const EN: &[(&str, &str)] = &[
     ("Tidak ada aplikasi", "No apps found"),
     ("App Grid", "App Grid"),
     ("Overview", "Overview"),
+    ("Konversi satuan - Enter untuk menyalin", "Unit conversion - Enter to copy"),
     ("Hasil kalkulator", "Calculator result"),
     ("Cari di web:", "Search the web for"),
     ("Pencarian web", "Web search"),
