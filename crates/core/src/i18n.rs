@@ -44,6 +44,7 @@ const EN: &[(&str, &str)] = &[
     ("Tambah ubin ke folder", "Add tile to folder"),
     ("Hapus item dari folder", "Remove item from folder"),
     ("Folder kosong", "Empty folder"),
+    ("Tambah aplikasi ke ubin", "Add app to tile"),
     ("Tidak ada ubin aplikasi lain.", "There are no other application tiles."),
     ("Batas 30 item tercapai.", "The 30 item limit has been reached."),
     ("Gabungkan ubin", "Group tiles"),

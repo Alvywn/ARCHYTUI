@@ -58,7 +58,7 @@ pub fn pick_file(owner: HWND, title: &str, filter: &str) -> Option<String> {
     }
 }
 
-fn local_executable(path: &str) -> bool {
+fn local_icon_file(path: &str) -> bool {
     let Some(root) = path.get(..3) else {
         return false;
     };
@@ -88,7 +88,7 @@ impl Drop for IconBitmap {
     }
 }
 
-/// Load only icons safe to preview in the background. Shortcut and UNC tiles use a generic glyph.
+/// For local shortcuts use only cached artwork, without resolving their targets.
 pub fn load_icon(target: &AppTarget, px: u32) -> Option<Bitmap> {
     if target.trust() != Trust::Trusted || target.is_unc() || !ICON_SIZES_PX.contains(&px) {
         return None;
@@ -97,7 +97,9 @@ pub fn load_icon(target: &AppTarget, px: u32) -> Option<Bitmap> {
     let package = path
         .get(..APPS_FOLDER.len())
         .is_some_and(|p| p.eq_ignore_ascii_case(APPS_FOLDER));
-    if !package && (!path.to_ascii_lowercase().ends_with(".exe") || !local_executable(path)) {
+    let extension = Path::new(path).extension().and_then(|ext| ext.to_str()).unwrap_or("");
+    let shortcut = extension.eq_ignore_ascii_case("lnk");
+    if !package && (!(shortcut || extension.eq_ignore_ascii_case("exe")) || !local_icon_file(path)) {
         return None;
     }
     if crate::gamemode::background_paused() {
@@ -117,7 +119,7 @@ pub fn load_icon(target: &AppTarget, px: u32) -> Option<Bitmap> {
             SHCreateItemFromParsingName(&HSTRING::from(path), None).ok()?
         };
         let mut flags = SIIGBF_ICONONLY | SIIGBF_BIGGERSIZEOK;
-        if package {
+        if shortcut || (package && crate::apps::cached_display_name(path).is_none()) {
             flags |= SIIGBF_INCACHEONLY;
         }
         let handle = IconBitmap(

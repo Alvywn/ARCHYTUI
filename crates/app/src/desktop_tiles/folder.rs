@@ -40,7 +40,13 @@ pub(super) fn manage_items(owner: HWND, id: u64, command: usize) {
         return;
     };
     let mut next = snapshot.clone();
-    if command == GROUP {
+    if command == ADD_APP {
+        if matches!(&dest.kind, TileKind::Folder(f) if f.items().len() >= 4) { return; }
+        let Some((name, app)) = choose_app(owner) else { return };
+        let Some(item) = tiles::FolderItem::new(&name, app) else { return };
+        let Some(tile) = next.iter_mut().find(|t| t.id() == id) else { return };
+        if !tiles::add_folder_item(tile, item, prefs::tr("Folder baru")) { return; }
+    } else if command == GROUP {
         let title = match &dest.kind {
             TileKind::Folder(f) if f.items().len() >= tiles::MAX_FOLDER_ITEMS => {
                 message(owner, prefs::tr("Batas 30 item tercapai."));

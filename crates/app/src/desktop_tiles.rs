@@ -41,6 +41,7 @@ const REMOVE: usize = 4;
 const GROUP: usize = 5;
 const REMOVE_ITEM: usize = 6;
 const EXTRACT: usize = 7;
+const ADD_APP: usize = 8;
 
 thread_local! {
     static COMPOSITOR: RefCell<Option<Compositor>> = const { RefCell::new(None) };
@@ -303,6 +304,12 @@ fn pick_app(owner: HWND) {
     if !can_add(owner) {
         return;
     }
+    if let Some((name, app)) = choose_app(owner) {
+        add_tile(owner, &name, app);
+    }
+}
+
+fn choose_app(owner: HWND) -> Option<(String, AppTarget)> {
     let apps: Vec<_> = nacre_platform::apps::snapshot()
         .into_iter()
         .filter_map(|item| {
@@ -317,17 +324,14 @@ fn pick_app(owner: HWND) {
             owner,
             prefs::tr("Indeks aplikasi belum siap. Coba lagi sebentar."),
         );
-        return;
+        return None;
     }
-    if let Some(index) = dialog::choose(
+    let index = dialog::choose(
         owner,
         "Pilih aplikasi terpasang",
         apps.iter().map(|(name, _)| name.as_str()).collect(),
-    ) {
-        if let Some((name, app)) = apps.get(index) {
-            add_tile(owner, name, app.clone());
-        }
-    }
+    )?;
+    apps.into_iter().nth(index)
 }
 
 fn add_tile(owner: HWND, name: &str, app: AppTarget) {
@@ -774,6 +778,18 @@ impl Manager {
             .rev()
             .find(|(_, rect)| rect.contains((point.x, point.y)))
             .copied()
+    }
+
+    fn preview_item(&self, hwnd: HWND, id: u64, bounds: MonitorRect, pt: POINT) -> Option<usize> {
+        let host = self.hosts.iter().find(|h| h.window.hwnd() == hwnd)?;
+        let key = &host.painted.get(&id)?.key;
+        if !key.folder { return None; }
+        key.icons.iter().position(|(r, _)| {
+            let left = bounds.left + tiles::dip_to_px(r.x, key.dpi);
+            let top = bounds.top + tiles::dip_to_px(r.y, key.dpi);
+            pt.x >= left && pt.x < left + tiles::dip_to_px(r.width, key.dpi).max(1)
+                && pt.y >= top && pt.y < top + tiles::dip_to_px(r.height, key.dpi).max(1)
+        })
     }
 
     fn on_tile(&self, id: u64) -> Option<(&Tile, MonitorRect)> {
@@ -1227,6 +1243,12 @@ impl Manager {
         } else {
             actions.push((GROUP, "Buat folder dari ubin lain"));
         }
+        if self.on_tile(id).is_some_and(|(tile, _)| match &tile.kind {
+            TileKind::App(_) => true,
+            TileKind::Folder(folder) => folder.items().len() < 4,
+        }) {
+            actions.push((ADD_APP, "Tambah aplikasi ke ubin"));
+        }
         actions.push((REMOVE, "Hapus ubin"));
         let width = tiles::dip_to_px(240, dpi);
         let row = tiles::dip_to_px(30, dpi);
@@ -1643,7 +1665,7 @@ fn perform(owner: HWND, command: usize, id: u64) {
                 open_target(owner, id, None, app);
             }
         }
-        GROUP | REMOVE_ITEM | EXTRACT => folder::manage_items(owner, id, command),
+        ADD_APP | GROUP | REMOVE_ITEM | EXTRACT => folder::manage_items(owner, id, command),
         EDIT => {
             with_manager(|manager| manager.begin_edit(id, false));
         }
@@ -1845,15 +1867,27 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                         }
                     }
                     WM_LBUTTONUP => {
-                        let pressed = manager.press.take().map(|(id, _)| id);
+                        let pressed = manager.press.take();
                         // SAFETY: The tile only releases capture if it owns it.
                         unsafe {
                             if GetCapture() == hwnd {
                                 let _ = ReleaseCapture();
                             }
                         }
-                        if let Some(id) = id.filter(|id| Some(*id) == pressed) {
-                            return Some(id);
+                        if let Some((pressed_id, start)) = pressed {
+                            let (id, bounds) = manager.hit(hwnd, pt)?;
+                            if id != pressed_id { return None; }
+                            let index = manager.preview_item(hwnd, id, bounds, pt);
+                            if index != manager.preview_item(hwnd, id, bounds, start) { return None; }
+                            let item = match index {
+                                Some(index) => {
+                                    let (tile, _) = manager.on_tile(id)?;
+                                    let TileKind::Folder(folder) = &tile.kind else { return None };
+                                    Some((index, folder.items().get(index)?.app.clone()))
+                                }
+                                None => None,
+                            };
+                            return Some((id, item));
                         }
                     }
                     _ => {}
@@ -1861,8 +1895,12 @@ unsafe extern "system" fn host_proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM
                 None
             })
             .flatten();
-            if let Some(id) = action {
-                perform(hwnd, OPEN, id);
+            if let Some((id, item)) = action {
+                if let Some((index, app)) = item {
+                    open_target(hwnd, id, Some(index), app);
+                } else {
+                    perform(hwnd, OPEN, id);
+                }
             }
             LRESULT(0)
         }

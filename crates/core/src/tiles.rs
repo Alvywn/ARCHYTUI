@@ -897,12 +897,7 @@ pub struct FolderPreview {
 
 pub fn folder_preview(size: Size, items: usize) -> Option<FolderPreview> {
     let layout = icon_layout(size)?;
-    let tile_side = size.width.min(size.height);
-    let side = match (tile_side, items) {
-        (_, 0..=1) | (..=89, _) => 1,
-        (_, 2..=4) | (..=143, _) => 2,
-        _ => 3,
-    };
+    let side = if items <= 1 { 1 } else { 2 };
     let size = layout.icon.width / side;
     let inset = (size / 10).min(4);
     let icons = (0..items.min((side * side) as usize))
@@ -1023,6 +1018,14 @@ pub fn group_tiles(
     let Some(tile) = tiles.iter_mut().find(|t| t.id == destination) else {
         return false;
     };
+    if !add_folder_item(tile, item, folder_name) {
+        return false;
+    }
+    tiles.remove(index);
+    true
+}
+
+pub fn add_folder_item(tile: &mut Tile, item: FolderItem, folder_name: &str) -> bool {
     match &mut tile.kind {
         TileKind::Folder(folder) => {
             if !folder.push(item) {
@@ -1044,7 +1047,6 @@ pub fn group_tiles(
             tile.name = name;
         }
     }
-    tiles.remove(index);
     true
 }
 
@@ -1591,12 +1593,12 @@ mod tests {
     }
 
     #[test]
-    fn folder_previews_scale_from_one_to_nine_icons_and_panel_fits_work_area() {
+    fn folder_previews_show_up_to_four_icons_and_panel_fits_work_area() {
         for (side, items, expected_side, count) in [
-            (56, 30, 1, 1),
+            (56, 4, 2, 4),
             (150, 1, 1, 1),
             (120, 4, 2, 4),
-            (150, 30, 3, 9),
+            (150, 30, 2, 4),
         ] {
             let preview = folder_preview(
                 Size {
