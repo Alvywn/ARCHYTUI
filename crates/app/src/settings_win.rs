@@ -37,74 +37,6 @@ const VIEW_TOP: f32 = 56.0;
 const SIDE_INSET: f32 = 8.0;
 const SIDE_RADIUS: f32 = 18.0;
 
-fn side_glass(mut g: nacre_ui::glass::GlassParams) -> nacre_ui::glass::GlassParams {
-    g.blur_sigma = g.blur_sigma.max(16.0);
-    g
-}
-
-fn round_sdf(px: f32, py: f32, r: (f32, f32, f32, f32), rad: f32) -> f32 {
-    let (cx, cy) = (r.0 + r.2 / 2.0, r.1 + r.3 / 2.0);
-    let rad = rad.min(r.2 / 2.0).min(r.3 / 2.0);
-    let qx = (px - cx).abs() - (r.2 / 2.0 - rad);
-    let qy = (py - cy).abs() - (r.3 / 2.0 - rad);
-    (qx.max(0.0).powi(2) + qy.max(0.0).powi(2)).sqrt() + qx.max(qy).min(0.0) - rad
-}
-
-fn frame_pixels(
-    w: i32,
-    h: i32,
-    radius: f32,
-    hole: (f32, f32, f32, f32),
-    hole_radius: f32,
-    dark: bool,
-) -> Vec<u8> {
-    let base: [f32; 3] = if dark {
-        [16.0, 16.0, 18.0]
-    } else {
-        [255.0, 255.0, 255.0]
-    };
-    let (edge, edge_a): ([f32; 3], f32) = if dark {
-        ([255.0, 255.0, 255.0], 0.16)
-    } else {
-        ([0.0, 0.0, 0.0], 0.12)
-    };
-    let outer = (0.0, 0.0, w as f32, h as f32);
-    let blur = hole_radius * 1.1;
-    let shade_dy = hole_radius * 0.12;
-    let (tone, peak, inner): ([f32; 3], f32, f32) = if dark {
-        ([255.0, 255.0, 255.0], 0.0, 0.07)
-    } else {
-        ([0.0, 0.0, 0.0], 0.10, 0.05)
-    };
-    let mut out = vec![0u8; (w * h * 4) as usize];
-    for y in 0..h {
-        for x in 0..w {
-            let (px, py) = (x as f32 + 0.5, y as f32 + 0.5);
-            let d = round_sdf(px, py, outer, radius);
-            let cov = (0.5 - d).clamp(0.0, 1.0);
-            if cov <= 0.0 {
-                continue;
-            }
-            let a = cov;
-            let sd = round_sdf(px, py - shade_dy, hole, hole_radius);
-            let shade = if sd <= 0.0 {
-                inner
-            } else {
-                peak * (1.0 - (sd / blur).clamp(0.0, 1.0)).powi(3)
-            };
-            let ring = (cov - (0.5 - (d + 1.0)).clamp(0.0, 1.0)).clamp(0.0, 1.0) * edge_a;
-            let i = ((y * w + x) * 4) as usize;
-            for c in 0..3 {
-                let shaded = base[c] * (1.0 - shade) + tone[c] * shade;
-                let v = shaded * (1.0 - ring) + edge[c] * ring;
-                out[i + 2 - c] = (v * a).round() as u8;
-            }
-            out[i + 3] = (a * 255.0).round() as u8;
-        }
-    }
-    out
-}
-
 #[derive(Clone, Copy, Debug)]
 enum Action {
     EditText(u8),
@@ -302,8 +234,6 @@ struct Win {
     thumbs: HashMap<String, CompositionDrawingSurface>,
     edit: Option<u8>,
     edit_buf: String,
-    frame: Option<windows::UI::Composition::SpriteVisual>,
-    frame_key: (i32, i32, bool),
 }
 
 thread_local! {
@@ -333,7 +263,7 @@ pub fn open(comp: &Compositor) {
 }
 
 fn create(comp: &Compositor) -> windows_core::Result<()> {
-    let glass = side_glass(prefs::glass((10.0, 10.0), SIDE_RADIUS, Role::Themed));
+    let glass = prefs::glass((10.0, 10.0), 24.0, Role::Themed);
     let mut popup = Popup::new(
         comp,
         w!("ArchytSettings"),
@@ -380,8 +310,6 @@ fn create(comp: &Compositor) -> windows_core::Result<()> {
         thumbs: HashMap::new(),
         edit: None,
         edit_buf: String::new(),
-        frame: None,
-        frame_key: (0, 0, false),
     });
     win.render();
     let (sw, sh) = sys::screen_size();
@@ -392,7 +320,6 @@ fn create(comp: &Compositor) -> windows_core::Result<()> {
         &format!("layar={sw}x{sh} jendela={w}x{h} atas={top}"),
     );
     win.popup.set_rect((sw - w) / 2, top, w, h)?;
-    win.frame();
     win.popup.show();
     prefs::listen(win.popup.hwnd);
     WIN.with(|s| *s.borrow_mut() = Some(win));
@@ -2093,6 +2020,11 @@ impl Win {
         let d = self.dpi;
         let look = prefs::look(Role::Themed);
         let c = &content;
+        self.rect(
+            c, SIDE_INSET * d, SIDE_INSET * d,
+            (SIDEBAR_W - 2.0 * SIDE_INSET) * d, (H - 2.0 * SIDE_INSET) * d,
+            SIDE_RADIUS * d, col(look.fg, if look.dark { 16 } else { 12 }),
+        );
 
         for (i, rgb) in [[255u8, 95, 87], [254, 188, 46], [40, 200, 64]]
             .iter()
@@ -2468,51 +2400,6 @@ impl Win {
         let (nw, nh) = ((W * d) as i32, (H * d) as i32);
         if (nw, nh) != (ww, hh) {
             let _ = self.popup.set_rect(x, yy, nw, nh);
-        }
-        self.frame();
-    }
-
-    fn frame(&mut self) {
-        let d = self.dpi;
-        let (w, h) = ((W * d) as i32, (H * d) as i32);
-        let (hx, hy, hw, hh) = (
-            SIDE_INSET * d,
-            SIDE_INSET * d,
-            (SIDEBAR_W - 2.0 * SIDE_INSET) * d,
-            (H - 2.0 * SIDE_INSET) * d,
-        );
-        let _ = self.popup.panel.set_rect(hx, hy, hw, hh);
-        let _ = self.popup.panel.set_radius(SIDE_RADIUS * d);
-        let dark = prefs::look(Role::Themed).dark;
-        if self.frame.is_some() && self.frame_key == (w, h, dark) {
-            return;
-        }
-        let data = frame_pixels(w, h, 24.0 * d, (hx, hy, hw, hh), SIDE_RADIUS * d, dark);
-        let go = || -> windows_core::Result<windows::UI::Composition::SpriteVisual> {
-            let surf = self.gfx.surface_from_bgra(w as u32, h as u32, &data)?;
-            let br = self.comp.CreateSurfaceBrushWithSurface(&surf)?;
-            br.SetStretch(CompositionStretch::Fill)?;
-            let v = match &self.frame {
-                Some(v) => v.clone(),
-                None => {
-                    let v = self.comp.CreateSpriteVisual()?;
-                    self.popup.root().Children()?.InsertAtBottom(&v)?;
-                    v
-                }
-            };
-            v.SetBrush(&br)?;
-            v.SetSize(Vector2 {
-                X: w as f32,
-                Y: h as f32,
-            })?;
-            Ok(v)
-        };
-        match go() {
-            Ok(v) => {
-                self.frame = Some(v);
-                self.frame_key = (w, h, dark);
-            }
-            Err(e) => log::line("settings", &format!("bingkai gagal: {e}")),
         }
     }
 
@@ -3202,14 +3089,10 @@ unsafe extern "system" fn proc(hwnd: HWND, msg: u32, wp: WPARAM, lp: LPARAM) -> 
             LRESULT(0)
         }
         WM_PREFS => {
-            with_win(|w| w.render());
-            let (themed, _) = (prefs::look(Role::Themed), ());
             with_win(|w| {
-                let base = nacre_ui::glass::GlassParams::dark((10.0, 10.0), 24.0 * w.dpi);
-                let _ = w
-                    .popup
-                    .panel
-                    .set_params(side_glass(prefs::apply(base, &themed)));
+                let params = prefs::glass(w.size, 24.0 * w.dpi, Role::Themed);
+                let _ = w.popup.panel.set_params(params);
+                w.render();
             });
             LRESULT(0)
         }
