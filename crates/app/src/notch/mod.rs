@@ -1701,7 +1701,7 @@ impl Notch {
         }
     }
 
-    fn shelf_menu(&mut self, i: usize, x: f32, y: f32) {
+    fn show_actions(&mut self, x: f32, y: f32, item: Option<usize>) {
         if self.menu.is_none() {
             match Menu::new(
                 &self.paint.comp,
@@ -1715,23 +1715,37 @@ impl Notch {
             }
         }
         let tr = crate::prefs::tr;
-        let items = vec![
+        let items = if item.is_some() {
+            vec![
             MItem::action(1, tr("Buka"), true),
             MItem::action(2, tr("Tampilkan di folder"), true),
             MItem::action(3, tr("Salin jalur"), true),
             MItem::action(5, tr("Kirim ke HP"), crate::prefs::get().notch_send),
             MItem::separator(),
             MItem::action(4, tr("Hapus dari Rak"), true),
-        ];
-        self.menu_item = Some(i);
+            ]
+        } else {
+            let available = matches!(self.timer.phase, Phase::Idle | Phase::Finished);
+            vec![
+                MItem::heading(tr("Sesi cepat")),
+                MItem::action(10, tr("Fokus 25 menit"), available),
+                MItem::action(11, tr("Istirahat 5 menit"), available),
+                MItem::separator(),
+                MItem::action(12, tr("Lihat timer"), true),
+                MItem::action(13, tr("Buka Rak"), true),
+                MItem::action(14, tr("Salin judul dan artis"), self.has_media && !self.title.trim().is_empty()),
+            ]
+        };
+        self.menu_item = item;
         let wx = self.screen_left + (self.screen_w - self.win.0) / 2;
         if let Some(m) = self.menu.as_mut() {
-            let _ = m.show(
+            m.set_monitor(self.screen_rect, self.dpi);
+            let _ = m.show_below(
                 &self.paint.comp,
                 &self.paint.gfx,
                 items,
                 wx + x as i32,
-                y as i32,
+                self.screen_top + y as i32,
             );
         }
     }
@@ -1740,7 +1754,28 @@ impl Notch {
         if let Some(m) = &self.menu {
             m.hide();
         }
+        if crate::gamemode::is_active() { return; }
         let Some(i) = self.menu_item.take() else {
+            let tab = match id {
+                10 | 11 if matches!(self.timer.phase, Phase::Idle | Phase::Finished) => {
+                    self.timer.set_duration(if id == 10 { 25 * 60 } else { 5 * 60 });
+                    self.timer.start(self.now_ms());
+                    self.sync_tick();
+                    self.refresh();
+                    Tab::Timer
+                }
+                12 => Tab::Timer,
+                13 => Tab::Shelf,
+                14 if self.has_media && !self.title.trim().is_empty() => {
+                    let song = if self.artist.trim().is_empty() { self.title.clone() }
+                        else { format!("{} - {}", self.title, self.artist) };
+                    let _ = nacre_platform::clipboard::copy_text(&song);
+                    return;
+                }
+                _ => return,
+            };
+            if !matches!(self.mode, Mode::Open(_)) { self.dispatch(Event::Click); }
+            self.dispatch(Event::SelectTab(tab));
             return;
         };
         let Some(path) = self.shelf.items().get(i).map(|it| it.path.clone()) else {
@@ -1763,14 +1798,14 @@ impl Notch {
     }
 
     fn on_right_click(&mut self, x: f32, y: f32) {
-        if self.mode != Mode::Open(Tab::Shelf) {
-            return;
-        }
-        if let Some(Action::ShelfItem(i)) =
-            self.regions.iter().find(|r| r.hit(x, y)).map(|r| r.action)
-        {
-            self.shelf_menu(i, x, y);
-        }
+        if crate::gamemode::is_active() || self.mode == Mode::Drop { return; }
+        let item = self.regions.iter().find(|r| r.hit(x, y)).and_then(|r| match r.action {
+            Action::ShelfItem(i) if self.mode == Mode::Open(Tab::Shelf) => Some(i),
+            _ => None,
+        });
+        kill(self.hwnd, T_DWELL);
+        kill(self.hwnd, T_LEAVE);
+        self.show_actions(x, y, item);
     }
 
     fn poll_privacy(&mut self) {

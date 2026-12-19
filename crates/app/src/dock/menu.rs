@@ -229,6 +229,7 @@ pub struct Menu {
     highlight: SpriteVisual,
     dpi: f32,
     screen: (i32, i32),
+    origin: (i32, i32),
     card: Option<Card>,
     closing: bool,
     pop_at: Vector3,
@@ -247,7 +248,13 @@ impl Menu {
         let content = comp.CreateContainerVisual()?;
         popup.content.Children()?.InsertAtTop(&highlight)?;
         popup.content.Children()?.InsertAtTop(&content)?;
-        Ok(Menu { target: dock_hwnd, popup, content, highlight, dpi, screen, card: None, closing: false, pop_at: Vector3 { X: 0.0, Y: 0.0, Z: 0.0 } })
+        Ok(Menu { target: dock_hwnd, popup, content, highlight, dpi, screen, origin: (0, 0), card: None, closing: false, pop_at: Vector3 { X: 0.0, Y: 0.0, Z: 0.0 } })
+    }
+
+    pub fn set_monitor(&mut self, bounds: nacre_core::monitor::MonitorRect, dpi: f32) {
+        self.origin = (bounds.left, bounds.top);
+        self.screen = (bounds.right - bounds.left, bounds.bottom - bounds.top);
+        self.dpi = dpi;
     }
 
     pub fn set_card(&mut self, card: Option<Card>) {
@@ -450,8 +457,9 @@ impl Menu {
         let (wi, hi) = (w.ceil() as i32, h.ceil() as i32);
         let anchor = x;
         let x = if right_aligned { x - wi } else { x };
-        let px = x.clamp(4, (self.screen.0 - wi - 4).max(4));
-        let py = if above { (y - hi).clamp(4, (self.screen.1 - hi - 4).max(4)) } else { y.clamp(0, (self.screen.1 - hi - 4).max(0)) };
+        let (left, top) = self.origin;
+        let px = left + (x - left).clamp(4, (self.screen.0 - wi - 4).max(4));
+        let py = top + if above { (y - top - hi).clamp(4, (self.screen.1 - hi - 4).max(4)) } else { (y - top).clamp(0, (self.screen.1 - hi - 4).max(0)) };
         self.popup.set_rect(px, py, wi, hi)?;
         self.popup.panel.set_radius(radius)?;
         self.highlight.SetOpacity(0.0)?;

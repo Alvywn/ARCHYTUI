@@ -77,6 +77,8 @@ hanya disembunyikan selama ARCHYT berjalan (bisa dimatikan di Pengaturan → Umu
 
 ## 3. Visor
 
+Klik kanan Visor untuk memulai sesi fokus 25 menit atau istirahat 5 menit, membuka timer dan Rak, atau menyalin judul dan artis media aktif. Preset tersedia setelah timer sebelumnya selesai atau direset. Klik kanan langsung pada berkas di Rak untuk tindakan berkas.
+
 Pil kecil di tengah atas layar dengan bayangan tipis di bawahnya. Materialnya (**Blur**, **Crystal**, atau **Hitam**)
 dipilih lewat *Material Visor* di Pengaturan → Tampilan; teksnya selalu putih.
 
