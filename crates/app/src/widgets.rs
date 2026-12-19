@@ -48,6 +48,32 @@ const RADIUS: f32 = 32.0;
 const PREVIEW: f32 = 0.6;
 const RED: [u8; 3] = [255, 59, 48];
 const ORANGE: [u8; 3] = [255, 149, 0];
+// A 12-by-12 square meter leaves room in the middle for the widget glyph.
+fn status_meter(n: u32, thickness: f32, pct: u8, fg: [u8; 3], track: [u8; 4]) -> Vec<u8> {
+    if !nacre_ui::material::pixel_active() {
+        return widgets::ring(n, thickness, f32::from(pct) / 100.0, fg, track);
+    }
+    let mut data = vec![0; (n * n * 4) as usize];
+    let lit = (u32::from(pct) * 44 + 50) / 100;
+    for y in 0..n {
+        for x in 0..n {
+            let (cx, cy) = (x * 12 / n, y * 12 / n);
+            let step = match (cx, cy) {
+                (_, 0) => cx,
+                (11, _) => 11 + cy,
+                (_, 11) => 33 - cx,
+                (0, _) => 44 - cy,
+                _ => continue,
+            };
+            let [r, g, b, a] = if step < lit { [fg[0], fg[1], fg[2], 255] } else { track };
+            let premul = |v| (u16::from(v) * u16::from(a) / 255) as u8;
+            let i = ((y * n + x) * 4) as usize;
+            data[i..i + 4].copy_from_slice(&[premul(b), premul(g), premul(r), a]);
+        }
+    }
+    data
+}
+
 const GREEN: [u8; 3] = [52, 199, 89];
 const BLUE: [u8; 3] = [10, 132, 255];
 
@@ -999,7 +1025,9 @@ impl Mgr {
                 Z: 0.0,
             })?;
             v.SetBrush(&self.comp.CreateColorBrushWithColor(c)?)?;
-            if radius > 0.0 {
+            if nacre_ui::material::pixel_active() {
+                v.SetIsPixelSnappingEnabled(true)?;
+            } else if radius > 0.0 {
                 let g = self.comp.CreateRoundedRectangleGeometry()?;
                 g.SetSize(Vector2 { X: r.2, Y: r.3 })?;
                 g.SetCornerRadius(Vector2 {
@@ -1278,7 +1306,7 @@ impl Mgr {
                     } else {
                         [0, 0, 0, 30]
                     };
-                    let data = widgets::ring(n_ring, 5.5 * d, pct as f32 / 100.0, ring_c, track);
+                    let data = status_meter(n_ring, 5.5 * d, pct, ring_c, track);
                     if let Some(Ok(s)) = self
                         .gfx
                         .as_ref()
@@ -1394,7 +1422,7 @@ impl Mgr {
                 } else {
                     [0, 0, 0, 30]
                 };
-                let data = widgets::ring(n_ring, 5.0 * d, pct as f32 / 100.0, ring_c, track);
+                let data = status_meter(n_ring, 5.0 * d, pct, ring_c, track);
                 if let Some(Ok(s)) = self
                     .gfx
                     .as_ref()

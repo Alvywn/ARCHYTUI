@@ -23,6 +23,7 @@ pub fn brush(comp: &Compositor, frame: Frame) -> Result<CompositionNineGridBrush
         let surface =
             crate::gfx::Gfx::shared(comp)?.surface_from_bgra(side, side, &frame.bgra())?;
         let source = comp.CreateSurfaceBrushWithSurface(&surface)?;
+        source.SetStretch(windows::UI::Composition::CompositionStretch::Fill)?;
         source.SetBitmapInterpolationMode(CompositionBitmapInterpolationMode::NearestNeighbor)?;
         let brush = comp.CreateNineGridBrush()?;
         brush.SetSource(&source)?;

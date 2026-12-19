@@ -48,6 +48,10 @@ pub fn configure(appearance: Option<Appearance>, solid_only: bool) {
     }
 }
 
+pub fn pixel_active() -> bool {
+    appearance().is_some_and(|a| a.material.style == Style::Pixel)
+}
+
 pub fn appearance() -> Option<Appearance> {
     APPEARANCE.get()
 }
@@ -264,6 +268,9 @@ mod tests {
                         .unwrap();
                     let brush: windows::UI::Composition::CompositionNineGridBrush =
                         visual.Brush().unwrap().cast().unwrap();
+                    let source: windows::UI::Composition::CompositionSurfaceBrush =
+                        brush.Source().unwrap().cast().unwrap();
+                    assert_eq!(source.Stretch().unwrap(), windows::UI::Composition::CompositionStretch::Fill);
                     let expected = nacre_core::material::pixel::Frame::new(
                         scale, 3, true, [0; 3], [0; 3], [0; 3],
                     );

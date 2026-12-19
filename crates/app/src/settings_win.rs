@@ -422,7 +422,9 @@ impl Win {
             v.SetSize(Vector2 { X: w, Y: h })?;
             v.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
             v.SetBrush(&self.comp.CreateColorBrushWithColor(c)?)?;
-            if r > 0.0 {
+            if nacre_ui::material::pixel_active() {
+                v.SetIsPixelSnappingEnabled(true)?;
+            } else if r > 0.0 {
                 let g = self.comp.CreateRoundedRectangleGeometry()?;
                 g.SetSize(Vector2 { X: w, Y: h })?;
                 g.SetCornerRadius(Vector2 { X: r, Y: r })?;
@@ -437,6 +439,11 @@ impl Win {
 
     fn glass_knob(&self, parent: &ContainerVisual, x: f32, y: f32, w: f32, h: f32) {
         let d = self.dpi;
+        if nacre_ui::material::pixel_active() {
+            self.rect(parent, x, y, w, h, 0.0, col([240, 242, 232], 255));
+            self.rect(parent, x, y + h - d, w, d, 0.0, col([48, 54, 74], 255));
+            return;
+        }
         self.rect(
             parent,
             x - 1.0 * d,
@@ -680,6 +687,7 @@ impl Win {
             RowDef::MaterialPreview => 80.0,
             RowDef::Slider(..) => 50.0,
             RowDef::Thumbs(..) => 96.0,
+            RowDef::Radios(opts, _) if opts.len() > 3 => 64.0,
             RowDef::Radios(..) => 34.0,
             RowDef::Swatches(..) => 58.0,
             RowDef::Note(..) => 18.0,
@@ -1112,9 +1120,13 @@ impl Win {
                                 + 16.0 * d
                         })
                         .collect();
-                    let mut x = rx - widths.iter().sum::<f32>() + 16.0 * d;
-                    let cy = y + rh / 2.0 - 4.0 * d;
+                    let wrapped = opts.len() > 3;
+                    let row_h = if wrapped { rh / 2.0 } else { rh };
+                    let mut x = if wrapped { lx } else { rx - widths.iter().sum::<f32>() + 16.0 * d };
                     for (i, (t, act)) in opts.iter().enumerate() {
+                        if wrapped && i == 3 { x = lx; }
+                        let row_y = if wrapped && i >= 3 { y + row_h } else { y };
+                        let cy = row_y + row_h / 2.0;
                         let on = i == *sel;
                         if on {
                             self.rect(c, x, cy - dia / 2.0, dia, dia, dia / 2.0, col(accent, 255));
@@ -1162,7 +1174,7 @@ impl Win {
                             0.9,
                             0,
                         );
-                        self.region(x - 4.0 * d, y, widths[i], rh, *act);
+                        self.region(x - 4.0 * d, row_y, widths[i], row_h, *act);
                         x += widths[i];
                     }
                 }

@@ -1513,7 +1513,9 @@ impl Bar {
             v.SetSize(Vector2 { X: w, Y: h })?;
             v.SetOffset(Vector3 { X: x, Y: y, Z: 0.0 })?;
             v.SetBrush(&self.comp.CreateColorBrushWithColor(c)?)?;
-            if r > 0.0 {
+            if nacre_ui::material::pixel_active() {
+                v.SetIsPixelSnappingEnabled(true)?;
+            } else if r > 0.0 {
                 let g = self.comp.CreateRoundedRectangleGeometry()?;
                 g.SetSize(Vector2 { X: w, Y: h })?;
                 g.SetCornerRadius(Vector2 { X: r, Y: r })?;
